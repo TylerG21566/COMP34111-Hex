@@ -14,7 +14,7 @@ int networkCell(int cell, Colour toMove) {
 
 }  // namespace
 
-Evaluation NetworkEvaluator::evaluate(const Board& board) {
+Evaluation NetworkEvaluator::evaluate(const Board& board) const {
     const Colour me = board.toMove();
 
     std::vector<float> input(Network::kInputs, 0.0f);

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "evaluation/Evaluator.h"
@@ -10,9 +12,10 @@
 namespace hex {
 
 struct SearchConfig {
-    int simulations = 10000;                    // per move, at most
+    int simulations = 10000;                    // per move, at most, over all threads
     std::chrono::milliseconds timeLimit{1000};  // per move, at most
     float cPuct = 1.5f;                         // exploration strength
+    int threads = 8;                            // marked games give a bot 8 CPUs
 };
 
 struct SearchResult {
@@ -21,13 +24,18 @@ struct SearchResult {
     int simulations = 0;
 };
 
-// Single-threaded Monte Carlo tree search with the PUCT rule, as in AlphaZero:
-// leaves are scored by the evaluator and there are no random playouts. Results
-// that are certain replace the evaluator's estimates (MCTS-Solver). The tree is
-// rebuilt for each move.
+// Monte Carlo tree search with the PUCT rule, as in AlphaZero: leaves are
+// scored by the evaluator and there are no random playouts. Results that are
+// certain replace the evaluator's estimates (MCTS-Solver).
+//
+// Several threads search one shared tree. While a thread is inside a move, the
+// move counts as a loss for it (a "virtual loss"), so the other threads spread
+// out over other moves. The tree is rebuilt for each move, and the threads only
+// exist during run(), so nothing runs during the opponent's turn.
 class Search {
 public:
-    Search(Evaluator& evaluator, SearchConfig config)
+    // The evaluator is called from several threads at once.
+    Search(const Evaluator& evaluator, SearchConfig config)
         : evaluator_(evaluator), config_(config) {}
 
     // The board must have an empty cell and no winner.
@@ -37,40 +45,67 @@ private:
     // Whether the player who makes a move is certain to win or lose after it
     enum class Proof : std::uint8_t { None, Win, Loss };
 
-    // A move out of a node. Values are for the player who makes the move.
+    // A lock for the short time a thread reads or updates a node's moves
+    class SpinLock {
+    public:
+        void lock();
+        void unlock() { locked_.store(false, std::memory_order_release); }
+
+    private:
+        std::atomic<bool> locked_{false};
+    };
+
+    struct Node;
+
+    // A move out of a node. Values are for the player who makes the move. Only
+    // `cell` and `prior` may be read without holding the node's lock.
     struct Edge {
         float prior = 0.0f;
         float valueSum = 0.0f;
         int visits = 0;
-        int child = -1;  // node index, -1 until expanded
+        int virtualLosses = 0;    // threads inside this move now
+        Node* child = nullptr;    // null until expanded
         std::uint8_t cell = 0;
         Proof proof = Proof::None;
+        bool expanding = false;   // a thread is evaluating the position after it
     };
     struct Node {
-        int firstEdge = 0;
+        SpinLock lock;
+        std::unique_ptr<Edge[]> edges;
         int edgeCount = 0;
     };
     struct Step {
-        int node;
-        int edge;
+        Node* node;
+        Edge* edge;
     };
+    using NodeList = std::vector<std::unique_ptr<Node>>;
 
-    // Adds a node for `board`, which must have no winning move. Returns the
-    // evaluator's value for the side to move.
-    float expand(const Board& board, int& nodeIndex);
-    int selectEdge(const Node& node) const;
-    void simulate(const Board& root);
-    // Records the proof on the last step of path_ and follows it up the tree.
-    void propagateProof(Proof proof);
-    // Moves of the node that are not proven losses
-    int openMoves(const Node& node) const;
-    bool hasProvenWin(const Node& node) const;
+    // A node for `board`, which must have no winning move. `value` is set to
+    // the evaluator's value for the side to move.
+    std::unique_ptr<Node> expand(const Board& board, float& value) const;
+    // One thread's share of the search. `nodes` keeps the nodes it adds.
+    void work(const Board& root, NodeList& nodes);
+    // Returns false if it gave up because another thread was expanding the
+    // same position.
+    bool simulate(const Board& root, NodeList& nodes, std::vector<Step>& path);
+    // These take the locks themselves
+    void backUp(const std::vector<Step>& path, float value) const;
+    static void removeVirtualLosses(const std::vector<Step>& path);
+    // Records the proof on the last move of the path and follows it up the tree
+    static void propagateProof(const std::vector<Step>& path, Proof proof);
+    bool rootDecided();
+    // These need the node's lock
+    Edge* selectEdge(const Node& node) const;
+    static int openMoves(const Node& node);
+    static bool hasProvenWin(const Node& node);
 
-    Evaluator& evaluator_;
+    const Evaluator& evaluator_;
     SearchConfig config_;
-    std::vector<Node> nodes_;
-    std::vector<Edge> edges_;
-    std::vector<Step> path_;  // moves followed in the current simulation
+    Node* root_ = nullptr;
+    std::vector<NodeList> nodes_;  // the tree: one list per thread
+    std::chrono::steady_clock::time_point deadline_;
+    std::atomic<int> simulations_{0};
+    std::atomic<bool> stop_{false};
 };
 
 }  // namespace hex

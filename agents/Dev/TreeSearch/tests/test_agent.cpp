@@ -1,5 +1,5 @@
 // Run from agents/Dev:
-//   g++ -std=c++20 -O2 -Wall -Wextra -I TreeSearch/bot/include -o /tmp/test_agent TreeSearch/tests/test_agent.cpp TreeSearch/bot/src/*/*.cpp && /tmp/test_agent
+//   g++ -std=c++20 -O2 -Wall -Wextra -pthread -I TreeSearch/bot/include -o /tmp/test_agent TreeSearch/tests/test_agent.cpp TreeSearch/bot/src/*/*.cpp && /tmp/test_agent
 
 #include <chrono>
 #include <cmath>
@@ -210,6 +210,30 @@ static void testSearch() {
     check(seesLoss, "search plays a legal move when every move loses (20 seeds)");
 }
 
+// One thread and several threads search the same way, and stop at the limit.
+static void testThreads() {
+    std::string text;
+    for (int x = 0; x < kSize; ++x) text += (x ? "," : "") + std::string(kSize, '0');
+    text[1 * (kSize + 1) + 2] = 'R';
+    const Board board = Board::fromProtocol(text);
+    NetworkEvaluator evaluator(randomNetwork(1));
+    for (int threads : {1, 8}) {
+        SearchConfig config;
+        config.simulations = 3000;
+        config.timeLimit = std::chrono::seconds(20);
+        config.threads = threads;
+        Search search(evaluator, config);
+        bool ok = true;
+        for (int i = 0; i < 20; ++i) {
+            const SearchResult result = search.run(board);
+            ok &= result.simulations == 3000 && board.isEmpty(result.bestCell) &&
+                  std::fabs(result.value) <= 1.0f;
+        }
+        check(ok, "search with " + std::to_string(threads) +
+                      " threads does exactly its simulations and plays legally");
+    }
+}
+
 int main() {
     const std::string empty = [] {
         std::string text;
@@ -275,6 +299,7 @@ int main() {
     testNetworkFiles();
     testNetwork();
     testSearch();
+    testThreads();
 
     std::cout << (failures ? "FAILED\n" : "all passed\n");
     return failures ? 1 : 0;

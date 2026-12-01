@@ -13,7 +13,7 @@ namespace hex {
 class NetworkEvaluator : public Evaluator {
 public:
     explicit NetworkEvaluator(Network network) : network_(std::move(network)) {}
-    Evaluation evaluate(const Board& board) override;
+    Evaluation evaluate(const Board& board) const override;
 
 private:
     Network network_;

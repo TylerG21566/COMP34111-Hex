@@ -9,7 +9,10 @@ import numpy as np
 
 SIZE = 11
 CELLS = SIZE * SIZE
-INPUTS = 2 * CELLS  # plane 0: the side to move's stones, plane 1: the opponent's
+# Plane 0: the side to move's stones. Plane 1: the opponent's. Plane 2: all 1,
+# so that convolutions can tell the board's edges (padded with 0) from empty cells.
+PLANES = 3
+INPUTS = PLANES * CELLS
 
 
 def side_to_move(board: str) -> str:
@@ -30,6 +33,7 @@ def encode(board: str) -> np.ndarray:
     joined by commas)."""
     colour = side_to_move(board)
     inputs = np.zeros(INPUTS, dtype=np.float32)
+    inputs[2 * CELLS:] = 1.0
     for cell, stone in enumerate(board.replace(",", "")):
         if stone != "0":
             plane = 0 if stone == colour else 1

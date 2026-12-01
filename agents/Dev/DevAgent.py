@@ -1,3 +1,4 @@
+import os
 from copy import deepcopy
 from pathlib import Path
 from subprocess import PIPE, Popen
@@ -9,8 +10,17 @@ from src.Move import Move
 
 # The compiled C++ agent. Change this to launch a different program.
 CPP_AGENT = Path(__file__).resolve().parent / "cpp_agent"
-# The network the C++ agent plays with, written by EvalNetwork/training/export.py
-WEIGHTS = Path(__file__).resolve().parent / "EvalNetwork" / "weights" / "best.bin"
+# How the C++ agent runs its network:
+#   "network"  our own code, with the weights file from EvalNetwork/training/export.py
+#   "aoti"     PyTorch's AOTInductor, with the folder that "HEX_AOTI=1 bash build.sh"
+#              compiles from that weights file (see build.sh to make it the default)
+EVALUATOR = "network"
+_WEIGHTS_FOLDER = Path(__file__).resolve().parent / "EvalNetwork" / "weights"
+WEIGHTS = _WEIGHTS_FOLDER / ("best_aoti" if EVALUATOR == "aoti" else "best.bin")
+# Each of the C++ agent's search threads runs its own evaluations, so libraries
+# must not start more threads: they would compete for the 8 CPUs, and could use
+# CPU time while the agent is paused (which the marking checks).
+SINGLE_THREADED = {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OMP_WAIT_POLICY": "PASSIVE"}
 BOARD_SIZE = 11
 
 
@@ -44,7 +54,7 @@ class DevAgent(AgentBase):
 
         if not Path(cpp_agent).is_file():
             raise FileNotFoundError(f"C++ agent not found at {cpp_agent}: compile it first.")
-        if not Path(weights).is_file():
+        if not Path(weights).exists():
             raise FileNotFoundError(f"Network not found at {weights}: export one first.")
 
         # stderr is not piped, so C++ debug output goes to the terminal
@@ -53,6 +63,7 @@ class DevAgent(AgentBase):
             stdin=PIPE,
             stdout=PIPE,
             text=True,
+            env={**os.environ, **SINGLE_THREADED},
         )
 
     def __deepcopy__(self, memo):

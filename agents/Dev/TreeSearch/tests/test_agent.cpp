@@ -9,6 +9,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "evaluation/NetworkEvaluator.h"
@@ -50,6 +51,28 @@ static Linear randomLinear(int inputs, int outputs, std::mt19937& rng) {
     return linear;
 }
 
+static Conv2d randomConv(int in, int out, int kernel, std::mt19937& rng) {
+    const float range = std::sqrt(6.0f / static_cast<float>((in + out) * kernel * kernel));
+    std::uniform_real_distribution<float> weight(-range, range);
+    Conv2d conv{in, out, kernel, {}, std::vector<float>(out, 0.1f)};
+    for (int i = 0; i < out * in * kernel * kernel; ++i) conv.weights.push_back(weight(rng));
+    return conv;
+}
+
+// A small AlphaZero-style network: a convolution, one residual block, and heads
+static Network randomConvNetwork(int seed) {
+    std::mt19937 rng(seed);
+    constexpr int kChannels = 8;
+    Layers trunk{randomConv(Network::kPlanes, kChannels, 3, rng), Relu{},
+                 Residual{{randomConv(kChannels, kChannels, 3, rng), Relu{},
+                           randomConv(kChannels, kChannels, 3, rng)}},
+                 Relu{}};
+    Layers valueHead{randomConv(kChannels, 1, 1, rng), Relu{}, randomLinear(kCells, 16, rng),
+                     Relu{}, randomLinear(16, 1, rng), Tanh{}};
+    Layers policyHead{randomConv(kChannels, 1, 1, rng)};
+    return Network(trunk, valueHead, policyHead);
+}
+
 static Network randomNetwork(int seed) {
     std::mt19937 rng(seed);
     Layers trunk{randomLinear(Network::kInputs, 64, rng), Relu{}};
@@ -84,6 +107,52 @@ static void testNetworkShapes() {
           "network: wrong policy outputs are refused");
     check(refused({randomLinear(Network::kInputs, 40, rng)}, value, policy),
           "network: layers that do not fit together are refused");
+
+    bool built = true;
+    try { randomConvNetwork(1); } catch (const std::invalid_argument&) { built = false; }
+    check(built, "network: a convolutional network is accepted");
+    const Layers convValue{randomLinear(4 * kCells, 1, rng), Tanh{}};
+    const Layers convPolicy{randomConv(4, 1, 1, rng)};
+    check(!refused({randomConv(Network::kPlanes, 4, 3, rng)}, convValue, convPolicy),
+          "network: a convolution then a linear layer is accepted");
+    check(refused({randomConv(2, 4, 3, rng)}, convValue, convPolicy),
+          "network: a convolution with the wrong input channels is refused");
+    check(refused({randomConv(Network::kPlanes, 4, 3, rng),
+                   Residual{{randomConv(4, 5, 3, rng)}}},
+                  convValue, convPolicy),
+          "network: a residual block that changes the size is refused");
+}
+
+// A convolution that moves plane 0 one row down (weight 1) and one column right
+// (weight 2), then a residual block that adds 2 * x + 0.5. Checked by hand.
+static void testConvolution() {
+    Conv2d shift{Network::kPlanes, 1, 3, std::vector<float>(Network::kPlanes * 9, 0.0f), {0.0f}};
+    // weights are [kernel row][kernel column][in][out]; these use input plane 0
+    shift.weights[(0 * 3 + 1) * Network::kPlanes] = 1.0f;  // row 0, column 1: reads (row - 1, column)
+    shift.weights[(1 * 3 + 0) * Network::kPlanes] = 2.0f;  // row 1, column 0: reads (row, column - 1)
+    const Conv2d scale{1, 1, 1, {2.0f}, {0.5f}};
+    const Linear sum{kCells, 1, std::vector<float>(kCells, 0.01f), {0.0f}};
+    const Network network({shift, Residual{{scale}}}, {sum, Tanh{}}, {});
+
+    std::vector<float> input(Network::kInputs, 0.0f);
+    for (auto [x, y] : {std::pair{4, 6}, std::pair{10, 3}, std::pair{2, 10}}) input[cell(x, y)] = 1.0f;
+    std::vector<float> logits(kCells, 0.0f);
+    logits[cell(5, 6)] = 1.0f;   // (4, 6) moved down
+    logits[cell(4, 7)] = 2.0f;   // (4, 6) moved right
+    logits[cell(10, 4)] = 2.0f;  // (10, 3) moved right; moved down it leaves the board
+    logits[cell(3, 10)] = 1.0f;  // (2, 10) moved down; moved right it leaves the board
+
+    // The residual block makes each logit 3 * l + 0.5; softmax ignores the 0.5
+    float total = 0.0f, logitSum = 0.0f;
+    for (float l : logits) total += std::exp(3.0f * l), logitSum += l;
+    const Network::Output output = network.forward(input);
+    bool policyOk = true;
+    for (int c = 0; c < kCells; ++c) {
+        policyOk &= std::fabs(output.policy[c] - std::exp(3.0f * logits[c]) / total) < 1e-6f;
+    }
+    const float value = std::tanh(0.01f * (3.0f * logitSum + 0.5f * kCells));
+    check(policyOk, "convolution: moves values the right way and pads the edges with 0");
+    check(std::fabs(output.value - value) < 1e-6f, "convolution: residual block adds its input");
 }
 
 static void writeFile(const std::string& path, const std::string& bytes) {
@@ -102,16 +171,24 @@ static void testNetworkFiles() {
         }
         return false;
     };
-    const std::string version("\1\0\0\0", 4), zero(4, '\0');
+    const std::string version("\2\0\0\0", 4), one("\1\0\0\0", 4), zero(4, '\0');
     check(refused(""), "network file: empty is refused");
     check(refused("not a network file"), "network file: other files are refused");
     check(refused("HEXN" + version), "network file: cut short is refused");
-    check(refused("HEXN" + std::string("\2\0\0\0", 4) + zero + zero + zero),
-          "network file: another version is refused");
-    check(refused("HEXN" + version + version + std::string("\x63\0\0\0", 4)),
+    check(refused("HEXN" + one + zero + zero + zero),
+          "network file: version 1 (two input planes) is refused");
+    check(refused("HEXN" + version + one + std::string("\x63\0\0\0", 4)),
           "network file: an unknown layer is refused");
-    check(refused("HEXN" + version + version + version + std::string(8, '\xff')),
+    check(refused("HEXN" + version + one + one + std::string(8, '\xff')),
           "network file: a huge layer is refused");
+    check(refused("HEXN" + version + one + std::string("\4\0\0\0", 4) + std::string(12, '\xff')),
+          "network file: a huge convolution is refused");
+    check(refused("HEXN" + version + one + std::string("\4\0\0\0", 4) + one + one +
+                  std::string("\2\0\0\0", 4)),
+          "network file: an even kernel is refused");
+    std::string nested = "HEXN" + version;
+    for (int i = 0; i < 40; ++i) nested += one + std::string("\5\0\0\0", 4);
+    check(refused(nested), "network file: deeply nested residual blocks are refused");
     std::filesystem::remove(path);
     bool threw = false;
     try { Network::load(path); } catch (const std::runtime_error&) { threw = true; }
@@ -134,11 +211,14 @@ static void testNetwork() {
     const Board blue = Board::fromProtocol(blueText), red = Board::fromProtocol(redText);
     check(blue.toMove() == Colour::Blue && red.toMove() == Colour::Red, "network: test positions");
 
+    for (const bool conv : {false, true}) {
+    const std::string kind = conv ? "convolutional network: " : "network: ";
+    auto make = [conv](int seed) { return conv ? randomConvNetwork(seed) : randomNetwork(seed); };
     bool inRange = true, repeats = true, symmetric = true, differs = false;
     for (int seed = 0; seed < 20; ++seed) {
-        NetworkEvaluator evaluator(randomNetwork(seed));
-        NetworkEvaluator same(randomNetwork(seed));
-        NetworkEvaluator other(randomNetwork(seed + 100));
+        NetworkEvaluator evaluator(make(seed));
+        NetworkEvaluator same(make(seed));
+        NetworkEvaluator other(make(seed + 100));
         const Evaluation a = evaluator.evaluate(blue), b = evaluator.evaluate(red);
 
         float total = 0.0f;
@@ -157,10 +237,11 @@ static void testNetwork() {
             for (int y = 0; y < kSize; ++y) symmetric &= a.policy[cell(x, y)] == b.policy[cell(y, x)];
         }
     }
-    check(inRange, "network: value in [-1, 1], policy sums to 1");
-    check(repeats, "network: same seed gives the same output");
-    check(differs, "network: other weights give another output");
-    check(symmetric, "network: both colours are treated the same");
+    check(inRange, kind + "value in [-1, 1], policy sums to 1");
+    check(repeats, kind + "same seed gives the same output");
+    check(differs, kind + "other weights give another output");
+    check(symmetric, kind + "both colours are treated the same");
+    }
 }
 
 // The search must find forced results even when the evaluator knows nothing.
@@ -297,6 +378,7 @@ int main() {
 
     testNetworkShapes();
     testNetworkFiles();
+    testConvolution();
     testNetwork();
     testSearch();
     testThreads();

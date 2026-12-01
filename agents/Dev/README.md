@@ -19,3 +19,11 @@ python3 Hex.py -p1 "agents.Dev.DevAgent DevAgent" -p2 "agents.DefaultAgents.Naiv
 ```
 
 Swap `-p1` and `-p2` to play as Blue. The bot plays with the network in `EvalNetwork/weights/best.bin`.
+
+## Optional: run the network with PyTorch's AOTInductor
+
+```bash
+HEX_AOTI=1 bash agents/Dev/build.sh
+```
+
+This links the bot to LibTorch from the installed PyTorch, and compiles `best.bin` into `EvalNetwork/weights/best_aoti/`. Then set `EVALUATOR = "aoti"` in `DevAgent.py`. Details and measurements: [docs/Team/Network/CNN-Support.md](../../docs/Team/Network/CNN-Support.md).

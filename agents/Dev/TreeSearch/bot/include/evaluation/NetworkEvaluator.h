@@ -7,9 +7,8 @@
 
 namespace hex {
 
-// Scores positions with a neural network. The network always sees the board as
-// the player who connects top to bottom: for Blue the board is mirrored along
-// its diagonal, so the network only has to learn one side.
+// Scores positions with a neural network, run by our own code (Network.cpp).
+// The board is encoded as Encoding.h describes.
 class NetworkEvaluator : public Evaluator {
 public:
     explicit NetworkEvaluator(Network network) : network_(std::move(network)) {}

@@ -1,13 +1,15 @@
-// The program DevAgent.py starts: cpp_agent <R|B> <board size> <weights file>
+// The program DevAgent.py starts: cpp_agent <R|B> <board size> <network>
+// The network is a weights file from export.py, or a folder from aoti_export.py
+// (only in builds with HEX_AOTI=1).
 // The colour is not used: the board in each message gives the side to move,
 // which stays correct when either player swaps.
 
 #include <exception>
 #include <iostream>
-#include <optional>
+#include <memory>
 #include <string>
 
-#include "evaluation/NetworkEvaluator.h"
+#include "evaluation/AotiEvaluator.h"
 #include "mcts/Search.h"
 #include "protocol/Protocol.h"
 
@@ -34,7 +36,7 @@ std::string chooseReply(hex::Search& search, const hex::Request& request) {
 
 int main(int argc, char** argv) {
     if (argc != 4) {
-        std::cerr << "usage: cpp_agent <R|B> <board size> <weights file>\n";
+        std::cerr << "usage: cpp_agent <R|B> <board size> <network>\n";
         return 1;
     }
     if (std::string(argv[2]) != std::to_string(hex::kSize)) {
@@ -42,14 +44,15 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::optional<hex::NetworkEvaluator> evaluator;
+    const hex::SearchConfig config;
+    std::unique_ptr<hex::Evaluator> evaluator;
     try {
-        evaluator.emplace(hex::Network::load(argv[3]));
+        evaluator = hex::loadEvaluator(argv[3], config.threads);
     } catch (const std::exception& e) {
         std::cerr << "cpp_agent: " << e.what() << "\n";
         return 1;
     }
-    hex::Search search(*evaluator, hex::SearchConfig{});
+    hex::Search search(*evaluator, config);
 
     std::string line;
     while (std::getline(std::cin, line)) {

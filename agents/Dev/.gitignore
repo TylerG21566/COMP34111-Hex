@@ -1,5 +1,7 @@
 # Compiled by build.sh
 /cpp_agent
+/EvalNetwork/weights/best_aoti/
+/EvalNetwork/weights/best_aoti.tmp/
 
 # Generated while training (the folders themselves stay in git)
 /EvalNetwork/training/data/*

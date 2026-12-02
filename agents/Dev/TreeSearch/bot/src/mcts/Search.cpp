@@ -25,6 +25,7 @@ SearchResult Search::run(const Board& root) {
     result.bestCell = root.findWinningMove();
     if (result.bestCell >= 0) {
         result.value = 1.0f;
+        result.proven = true;
         return result;
     }
 
@@ -34,6 +35,8 @@ SearchResult Search::run(const Board& root) {
     float rootValue;
     nodes_[0].push_back(expand(root, rootValue));
     root_ = nodes_[0].back().get();
+    
+    addRootNoise();
 
     // Stop early when a move is proven to win, or at most one does not lose
     simulations_ = 0;
@@ -60,6 +63,7 @@ SearchResult Search::run(const Board& root) {
         if (edge.proof != Proof::Loss) {
             valueSum += edge.valueSum;
             visits += edge.visits;
+            result.visits[edge.cell] = edge.visits;
         }
         if (best == nullptr || rank(edge.proof) > rank(best->proof) ||
             (edge.proof == best->proof &&
@@ -78,6 +82,8 @@ SearchResult Search::run(const Board& root) {
     } else if (visits > 0) {
         result.value = valueSum / visits;
     }
+    // The visit counts mean little when the result is certain: play bestCell
+    result.proven = best->proof != Proof::None || openMoves(*root_) <= 1;
     return result;
 }
 
@@ -277,6 +283,22 @@ Search::Edge* Search::selectEdge(const Node& node) const {
         }
     }
     return best;
+}
+
+void Search::addRootNoise() {
+    if (config_.noiseFraction <= 0.0f || root_->edgeCount == 0) return;
+    // Dirichlet(alpha) = independent Gamma(alpha, 1) samples, normalised.
+    // double, because with alpha = 0.08 most samples are tiny and float can round them to 0.
+    std::gamma_distribution<double> gamma(config_.noiseAlpha, 1.0);
+    std::vector<double> noise(root_->edgeCount);
+    double total = 0.0;
+    for (double& n : noise) total += n = gamma(rng_);
+    if (total <= 0.0) return;
+    const float f = config_.noiseFraction;
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        Edge& edge = root_->edges[i];
+        edge.prior = (1.0f - f) * edge.prior + f * static_cast<float>(noise[i] / total);
+    }
 }
 
 }  // namespace hex

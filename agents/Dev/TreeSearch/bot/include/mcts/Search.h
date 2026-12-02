@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include "evaluation/Evaluator.h"
@@ -16,12 +18,20 @@ struct SearchConfig {
     std::chrono::milliseconds timeLimit{1000};  // per move, at most
     float cPuct = 1.5f;                         // exploration strength
     int threads = 8;                            // marked games give a bot 8 CPUs
+    // Self-play vars - Noise mixed into the root priors so gamesvary
+    float noiseFraction = 0.0f;
+    float noiseAlpha = 0.08f;
+    std::uint64_t seed = 0;
 };
 
 struct SearchResult {
     int bestCell = -1;
     float value = 0.0f;  // for the side to move: -1 (loss) to 1 (win)
     int simulations = 0;
+    // Visits of each root move, by board cell
+    // Proven losing moves are left at 0
+    std::array<int, kCells> visits{};
+    bool proven = false;
 };
 
 // Monte Carlo tree search with the PUCT rule, as in AlphaZero: leaves are
@@ -36,7 +46,7 @@ class Search {
 public:
     // The evaluator is called from several threads at once.
     Search(const Evaluator& evaluator, SearchConfig config)
-        : evaluator_(evaluator), config_(config) {}
+        : evaluator_(evaluator), config_(config), rng_(config.seed) {}
 
     // The board must have an empty cell and no winner.
     SearchResult run(const Board& root);
@@ -106,6 +116,9 @@ private:
     std::chrono::steady_clock::time_point deadline_;
     std::atomic<int> simulations_{0};
     std::atomic<bool> stop_{false};
+
+    void addRootNoise();
+    std::mt19937_64 rng_;
 };
 
 }  // namespace hex

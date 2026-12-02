@@ -59,3 +59,4 @@ flowchart LR
 ## Related
 
 - [KataAI-Learnings.md](KataAI-Learnings.md): ways to make training cheaper.
+- [Self-Play.md](Self-Play.md): how to use the self-play program and what it does. Full details, including the data format and first results, are in [Self-Play-Details.md](Self-Play-Details.md).

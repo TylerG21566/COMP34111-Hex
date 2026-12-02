@@ -7,8 +7,9 @@ Linear, Conv2d (odd kernel, stride 1, "same" padding), BatchNorm2d straight
 after a Conv2d, ResidualBlock, ReLU, Tanh and Flatten.
 
 Two networks are provided:
+  HexConvNet   convolutions with residual blocks, as in AlphaZero. The bot's
+               network: HexConvNet() (see docs/Team/Network/Architecture.md)
   HexNet       fully connected layers
-  HexConvNet   convolutions with residual blocks, as in AlphaZero
 """
 
 import torch
@@ -62,15 +63,21 @@ class ResidualBlock(nn.Module):
 class HexConvNet(nn.Module):
     """An AlphaZero-style network:
 
-    trunk:        3x3 convolution, then `blocks` residual blocks of `channels` channels
+    trunk:        a `stem_kernel` x `stem_kernel` convolution, then `blocks`
+                  residual blocks of `channels` channels (3x3 convolutions)
     value head:   1x1 convolution to 1 channel, then fully connected to 1 value
     policy head:  1x1 convolution to 1 channel: one logit per cell
+
+    The first layer is 5x5 by default so that it sees all 6 bridge partners of
+    each cell, not just 2 of them as a 3x3 kernel does.
     """
 
-    def __init__(self, channels: int = 32, blocks: int = 4, value_hidden: int = 64):
+    def __init__(self, channels: int = 32, blocks: int = 4, value_hidden: int = 64,
+                 stem_kernel: int = 5):
         super().__init__()
         self.channels, self.blocks, self.value_hidden = channels, blocks, value_hidden
-        layers = [*conv_bn(PLANES, channels, 3), nn.ReLU()]
+        self.stem_kernel = stem_kernel
+        layers = [*conv_bn(PLANES, channels, stem_kernel), nn.ReLU()]
         for _ in range(blocks):
             layers += [ResidualBlock(channels), nn.ReLU()]
         self.trunk = nn.Sequential(*layers)
@@ -81,7 +88,7 @@ class HexConvNet(nn.Module):
 
     def config(self) -> dict:
         return {"kind": "convolutional", "channels": self.channels, "blocks": self.blocks,
-                "value_hidden": self.value_hidden}
+                "value_hidden": self.value_hidden, "stem_kernel": self.stem_kernel}
 
     def forward(self, inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Takes the flat inputs from encode() and returns the values (batch) and
@@ -97,6 +104,7 @@ def build_model(config: dict) -> nn.Module:
     if kind == "fully connected":
         return HexNet(tuple(config["hidden"]))
     if kind == "convolutional":
+        config.setdefault("stem_kernel", 3)  # checkpoints from before stem_kernel were 3x3
         return HexConvNet(**config)
     raise ValueError(f"unknown kind of network: {kind}")
 

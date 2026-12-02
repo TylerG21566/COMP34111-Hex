@@ -1,9 +1,13 @@
 """Writes a network to a weights file for the C++ bot.
 
     python3 export.py OUT.bin --checkpoint MODEL.pt          a trained network
-    python3 export.py OUT.bin --hidden 64 --seed 0           an untrained fully connected network
+    python3 export.py OUT.bin --seed 0                       an untrained network of the bot's
+                                                             shape: HexConvNet() in model.py
     python3 export.py OUT.bin --conv 32 4 --seed 0           an untrained convolutional network
-                                                             (32 channels, 4 residual blocks)
+                                                             (32 channels, 4 residual blocks;
+                                                             --stem-kernel sets the first layer's
+                                                             kernel, 5 by default)
+    python3 export.py OUT.bin --hidden 64 --seed 0           an untrained fully connected network
 
 The file describes the network's layers, so the C++ needs no change when they
 change. All numbers are little-endian:
@@ -228,10 +232,11 @@ def main():
     shape = parser.add_mutually_exclusive_group()
     shape.add_argument("--checkpoint", help="a checkpoint from training")
     shape.add_argument("--hidden", type=int, nargs="+",
-                       help="an untrained fully connected network with these hidden layer sizes "
-                            "(the default, with 64)")
+                       help="an untrained fully connected network with these hidden layer sizes")
     shape.add_argument("--conv", type=int, nargs=2, metavar=("CHANNELS", "BLOCKS"),
                        help="an untrained convolutional network")
+    parser.add_argument("--stem-kernel", type=int, default=5,
+                        help="kernel size of a --conv network's first layer (default: 5)")
     parser.add_argument("--seed", type=int, default=0,
                         help="random seed of an untrained network (default: 0)")
     args = parser.parse_args()
@@ -240,7 +245,12 @@ def main():
         model = load_checkpoint(args.checkpoint)
     else:
         torch.manual_seed(args.seed)
-        model = HexConvNet(*args.conv) if args.conv else HexNet(tuple(args.hidden or [64]))
+        if args.hidden:
+            model = HexNet(tuple(args.hidden))
+        elif args.conv:
+            model = HexConvNet(*args.conv, stem_kernel=args.stem_kernel)
+        else:
+            model = HexConvNet()  # the bot's network
     model.eval()
     export_network(model, args.out)
     count = sum(p.numel() for p in model.parameters())

@@ -2,7 +2,7 @@
 
 The bot can now run **convolutional networks with residual blocks**, as AlphaZero does, as well as the original fully connected ones. The network is trained in PyTorch and run by our own C++ code. We wrote and tuned that C++ code ourselves: it is about 11× faster than the first version, and faster than PyTorch for the network sizes we are likely to use.
 
-The bot still plays with the **fully connected** network by default. Its weights are random until training works (see [Self-Play-Training-Plan.md](../Training/Self-Play-Training-Plan.md)).
+The bot plays with a **CNN with a 5×5 first layer and 4 residual blocks of 32 channels**, described in [Architecture.md](Architecture.md). Its weights are random until training works (see [Self-Play-Training-Plan.md](../Training/Self-Play-Training-Plan.md)).
 
 There is also a **second, optional evaluator** that runs the same network with PyTorch's AOTInductor (see [below](#second-evaluator-aotinductor-optional)). It is off by default, until we can compare the two on an x86 Linux machine.
 
@@ -11,10 +11,13 @@ There is also a **second, optional evaluator** that runs the same network with P
 Run these from `agents/Dev/EvalNetwork/training`:
 
 ```bash
-# A random CNN: 32 channels, 4 residual blocks
-python3 export.py ../weights/best.bin --conv 32 4 --seed 0
+# A random network of the bot's shape (HexConvNet() in model.py)
+python3 export.py ../weights/best.bin --seed 0
 
-# A random fully connected network (the current default shape)
+# A random CNN of another size: 16 channels, 2 residual blocks (--stem-kernel 3 for a 3×3 first layer)
+python3 export.py ../weights/best.bin --conv 16 2 --seed 0
+
+# A random fully connected network
 python3 export.py ../weights/best.bin --hidden 128 64 --seed 0
 
 # A trained network: the checkpoint records which kind of network it is
@@ -25,12 +28,12 @@ Then rebuild the bot from the repository root with `bash agents/Dev/build.sh`. T
 
 ## The network
 
-`HexConvNet(channels, blocks)` in [model.py](../../../agents/Dev/EvalNetwork/training/model.py):
+`HexConvNet(channels, blocks, stem_kernel=5)` in [model.py](../../../agents/Dev/EvalNetwork/training/model.py). [Architecture.md](Architecture.md) explains it with diagrams.
 
 ```
 input: 3 planes of 11×11
   │
-  ├─ 3×3 convolution → batch norm → ReLU
+  ├─ 5×5 convolution (sees every bridge) → batch norm → ReLU
   ├─ residual blocks × `blocks`:  x + (conv → BN → ReLU → conv → BN), then ReLU
   │
   ├─> value head:   1×1 convolution → BN → ReLU → fully connected (121 → 64) → ReLU → 1 → tanh
@@ -175,5 +178,4 @@ All games played through the harness with AOTInductor, with both the default net
 - [ ] If AOTInductor wins: run `check_submission.py` and check there are no `rule check` warnings (CPU use while paused), and that start-up stays well under 3 minutes. LibTorch takes a moment to load.
 - [ ] Re-measure speed on x86. The marking machine is a 2 GHz Xeon, and Docker on a Mac emulates x86, so its timings aren't reliable.
 - [ ] Choose the CNN size by playing strength against moves per second, once training works.
-- [ ] Possible extra: a **hexagon-shaped kernel**. Each Hex cell has 6 neighbours, so two corners of a 3×3 kernel are never neighbours (row −1/column −1 and row +1/column +1, in our board layout). Masking those weights out might make training slightly more efficient.
 - [ ] Possibly add the benchmark program to the repository. It is currently a one-off script.

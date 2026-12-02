@@ -33,9 +33,9 @@ SHAPES = [
     lambda: HexNet((128, 64)),
     lambda: HexNet((32, 32, 32)),
     lambda: HexNet(()),
-    lambda: HexConvNet(channels=8, blocks=1, value_hidden=16),
+    lambda: HexConvNet(channels=8, blocks=1, value_hidden=16, stem_kernel=3),
     lambda: HexConvNet(channels=24, blocks=2, value_hidden=16),  # SIMD blocks of 16 plus the rest
-    lambda: HexConvNet(channels=32, blocks=4),
+    lambda: HexConvNet(),  # the bot's network
 ]
 TOLERANCE = 1e-5
 

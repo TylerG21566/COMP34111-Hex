@@ -1,6 +1,7 @@
 # Compiled by build.sh
 /cpp_agent
 /selfplay
+/arena
 /EvalNetwork/weights/best_aoti/
 /EvalNetwork/weights/best_aoti.tmp/
 

@@ -58,6 +58,9 @@ std::array<float, kCells> policyTarget(const SearchResult& result) {
 
 int chooseMove(const SearchResult& result, int moveNumber, const Settings& settings,
                std::mt19937_64& rng) {
+    // Any first move, so the value head learns every opening: the swap
+    // decision and Red's choice of opening both depend on it
+    if (moveNumber == 0) return std::uniform_int_distribution<int>(0, kCells - 1)(rng);
     if (result.proven || moveNumber >= settings.sampledMoves) return result.bestCell;
     const int total = std::accumulate(result.visits.begin(), result.visits.end(), 0);
     if (total == 0) return result.bestCell;

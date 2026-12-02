@@ -9,7 +9,7 @@ For each game:
 1. Start from an empty board, Red to move. There is no swap.
 2. For each move, run the bot's normal search for a fixed number of simulations. A little random noise is added to the move ratings at the root, so that games differ.
 3. Record the position: the board, the side to move, and the **policy target** (the share of the search's visits that went to each move).
-4. Choose the move. For the first 12 moves, choose at random in proportion to the visits, for varied openings. After that, play the best move.
+4. Choose the move. The first move is any cell, chosen at random, so that the network learns how good every opening is: the swap decision and Red's choice of opening both depend on it. For the next 11 moves, choose at random in proportion to the visits, for varied games. After that, play the best move.
 5. When someone connects, give every recorded position its **result**: +1 if the side to move in that position won the game, −1 if it lost.
 
 Up to 8 games run at once, one thread each. The network then learns to predict the result (value head) and the search's visits (policy head).

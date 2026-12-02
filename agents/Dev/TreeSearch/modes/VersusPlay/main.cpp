@@ -17,18 +17,43 @@ namespace {
 
 // Red's first move. A fixed move off the centre, so that it is not an obvious
 // swap; a trained network could choose it instead.
+// If Blue (2nd move), use distance from center as heuristic for determing if swap or not
+// Should swap if distance is <= distance between C2 and center
 constexpr int kOpeningCell = 1 * hex::kSize + 2;
+
+constexpr int absolute(int value) { return value < 0 ? -value : value; }
+
+constexpr int hexDistance(int first, int second) {
+    const int dx = first / hex::kSize - second / hex::kSize;
+    const int dy = first % hex::kSize - second % hex::kSize;
+    const int dz = dx + dy;
+    const int ax = absolute(dx), ay = absolute(dy), az = absolute(dz);
+    return ax > ay ? (ax > az ? ax : az) : (ay > az ? ay : az);
+}
+
+bool shouldSwapForOpening(const hex::Board& board) {
+    int openingMove = -1;
+    for (int cell = 0; cell < hex::kCells; ++cell) {
+        if (board.isEmpty(cell)) continue;
+        if (openingMove >= 0) return false;
+        openingMove = cell;
+    }
+    if (openingMove < 0) return false;
+
+    constexpr int center = (hex::kSize / 2) * hex::kSize + hex::kSize / 2;
+    return hexDistance(openingMove, center) <= hexDistance(kOpeningCell, center);
+}
 
 std::string chooseReply(hex::Search& search, const hex::Request& request) {
     if (request.turn == 1) return hex::formatMove(kOpeningCell);
+    if (request.turn == 2 && shouldSwapForOpening(request.board)) {
+        return hex::formatSwap();
+    }
 
     const hex::SearchResult result = search.run(request.board);
     std::cerr << "turn " << request.turn << ": value " << result.value << ", "
               << result.simulations << " simulations\n";
 
-    // After a swap we have the opponent's side of the same position, which is
-    // worth -value to us.
-    if (request.turn == 2 && result.value < 0.0f) return hex::formatSwap();
     return hex::formatMove(result.bestCell);
 }
 

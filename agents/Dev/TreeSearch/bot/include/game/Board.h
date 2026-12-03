@@ -27,6 +27,7 @@ public:
     Colour toMove() const { return toMove_; }
     // The cell of the last stone played, or -1 if unknown (fromProtocol)
     int lastMove() const { return lastMove_; }
+    void setLastMove(int cell) { lastMove_ = cell; }
 
     // Places a stone for the side to move and passes the turn.
     // Returns true if that stone wins the game.

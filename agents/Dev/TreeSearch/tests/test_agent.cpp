@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "evaluation/Patterns.h"
 #include "evaluation/PlayoutEvaluator.h"
 #include "game/Connections.h"
 #include "game/HSearch.h"
@@ -131,6 +132,46 @@ static void testInferior() {
     check(edge.filled.at(cell(0, 5)) == Colour::Red && edge.filled.at(cell(0, 6)) == Colour::Red &&
               edge.moves.count() == kCells - 4,
           "inferior: Red captures the two cells between its stone and its side");
+}
+
+// A move's features must not change when the board is turned 180 degrees, or
+// transposed with the colours swapped (which swaps the players' roles)
+static void testPatterns() {
+    std::mt19937 rng(7);
+    bool same = true;
+    for (int trial = 0; trial < 300 && same; ++trial) {
+        Board board, turned, swapped;
+        // Random stones, either side to move, and a last move
+        const bool redToMove = trial % 2 == 0;
+        for (Board* b : {&board, &turned, &swapped}) {
+            if (!redToMove == (b != &swapped)) b->play(0);  // only to set who moves; filled over below
+        }
+        auto at = [](int x, int y) { return x * kSize + y; };
+        for (int x = 0; x < kSize; ++x) {
+            for (int y = 0; y < kSize; ++y) {
+                const int roll = static_cast<int>(rng() % 3);
+                const Colour c = roll == 0 ? Colour::Empty : roll == 1 ? Colour::Red : Colour::Blue;
+                board.fill(at(x, y), c);
+                turned.fill(at(kSize - 1 - x, kSize - 1 - y), c);
+                swapped.fill(at(y, x), c == Colour::Empty ? c : opposite(c));
+            }
+        }
+        const int lx = static_cast<int>(rng() % kSize), ly = static_cast<int>(rng() % kSize);
+        board.setLastMove(at(lx, ly));
+        turned.setLastMove(at(kSize - 1 - lx, kSize - 1 - ly));
+        swapped.setLastMove(at(ly, lx));
+        for (int x = 0; x < kSize; ++x) {
+            for (int y = 0; y < kSize; ++y) {
+                const MoveFeatures a = moveFeatures(board, at(x, y));
+                const MoveFeatures b = moveFeatures(turned, at(kSize - 1 - x, kSize - 1 - y));
+                const MoveFeatures c = moveFeatures(swapped, at(y, x));
+                for (const MoveFeatures& o : {b, c}) {
+                    same &= a.shape12 == o.shape12 && a.shape6 == o.shape6 && a.local == o.local && a.line == o.line;
+                }
+            }
+        }
+    }
+    check(same, "patterns: the same when the board is turned, or transposed with colours swapped");
 }
 
 // The search must find forced results even when the evaluator knows nothing.
@@ -269,6 +310,7 @@ int main() {
     testConnections();
     testHSearch();
     testInferior();
+    testPatterns();
     for (const std::string name : {"uniform", "playout"}) {
         testSearch(name);
         testThreads(name);

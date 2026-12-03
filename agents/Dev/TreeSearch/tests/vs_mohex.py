@@ -108,10 +108,11 @@ class OurBot:
         self.process = subprocess.Popen([binary, "R", str(N), evaluator], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=self.log.file, text=True)
 
-    def move(self, board, turn, command):
-        """Our bot's move: a cell, or None if it swaps."""
+    def move(self, board, turn, command, last):
+        """Our bot's move: a cell, or None if it swaps. `last` is the opponent's last move, or None."""
         rows = ",".join("".join("0RB"[board[x * N + y]] for y in range(N)) for x in range(N))
-        self.process.stdin.write(f"{command};;{rows};{turn};\n")
+        moved = "" if last is None else f"{last // N},{last % N}"
+        self.process.stdin.write(f"{command};{moved};{rows};{turn};\n")
         self.process.stdin.flush()
         x, y = map(int, self.process.stdout.readline().split(","))
         return None if (x, y) == (-1, -1) else x * N + y
@@ -136,17 +137,18 @@ def play(args, opening, we_are_red, record=None):
     clock = {"ours": [0.0, 0], "mohex": [0.0, 0]}
     result = {"won": None, "swapped_by": None, "clock": clock}
     command = "START"  # the message type our bot gets next
+    last = None  # the last stone played
     mohex.log.new_text()  # skip its start-up messages
     try:
         for text in opening:
             cell = from_gtp(text)
             mohex.send(f"play {'bw'[colour - 1]} {text}")
-            board[cell], colour, turn, command = colour, 3 - colour, turn + 1, "CHANGE"
+            board[cell], colour, turn, command, last = colour, 3 - colour, turn + 1, "CHANGE", cell
         while True:
             our_turn = (colour == 1) == we_are_red
             start = time.monotonic()
             if our_turn:
-                cell = ours.move(board, turn if args.swap else max(turn, 3), command)
+                cell = ours.move(board, turn if args.swap else max(turn, 3), command, last)
                 mohex.send(f"play {'bw'[colour - 1]} {'swap-pieces' if cell is None else to_gtp(cell)}")
             else:
                 reply = mohex.send(f"genmove {'bw'[colour - 1]}").lower()
@@ -188,6 +190,7 @@ def play(args, opening, we_are_red, record=None):
             if board[cell]:
                 raise RuntimeError(f"{who} played on a full cell {to_gtp(cell)}")
             board[cell] = colour
+            last = cell
             if wins(board, cell):
                 if mohex.send("final_score") != ("B+" if colour == 1 else "W+"):
                     raise RuntimeError("MoHex disagrees about who won")

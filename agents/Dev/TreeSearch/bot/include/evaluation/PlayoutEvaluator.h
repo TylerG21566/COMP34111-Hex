@@ -30,11 +30,13 @@ struct PlayoutOptions {
     bool bridges = true;  // in playouts, answer a move into a bridge
     bool rave = true;     // the search keeps RAVE statistics
     bool priors = true;   // rate moves by patterns, not all the same
+    bool learned = true;  // ... by the learned ratings (evaluation/Patterns.h) if trained, not hand-set ones
 };
 
 // Scores positions as MoHex did: the search plays random
 // games to the end from each new position (playouts) and keeps RAVE
-// statistics, and evaluate() rates moves by simple patterns.
+// statistics, and evaluate() rates moves by patterns: learned from MoHex's
+// games, or hand-set (centre, next to a stone, bridges).
 class PlayoutEvaluator : public Evaluator {
 public:
     explicit PlayoutEvaluator(PlayoutOptions options = {}) : options_(options) {}
@@ -55,7 +57,8 @@ private:
 };
 
 // The evaluator called `name`: "playout" (add -nobridges, -norave or
-// -nopriors to turn parts off), or "uniform" (no playouts, solver only).
+// -nopriors to turn parts off, or -handset for the hand-set move ratings),
+// or "uniform" (no playouts, solver only).
 // Throws std::invalid_argument for any other name.
 std::unique_ptr<Evaluator> makeEvaluator(const std::string& name);
 

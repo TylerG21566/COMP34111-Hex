@@ -33,6 +33,22 @@ Playouts only estimate. Four pieces of Hex knowledge let the search prove result
 
 `SearchConfig::connections` turns 1–3 off, and `SearchConfig::inferior` turns 4 off.
 
+## Learned move ratings
+
+The move ratings are learned from MoHex's games, not set by hand (`evaluation/Patterns.h`). Each move is described by three features:
+- its shape: the 12 cells round it, or the 6 next to it if that 12-cell shape is rare;
+- where the opponent's last move was;
+- how far it is from the sides.
+
+Each feature value has a weight. A move's rating is the product of its weights.
+
+The weights are fitted to MoHex's choices by Coulom's minorization-maximization (2007), as in MoHex 2.0. To train them:
+
+1. Make games: `python3 TreeSearch/patterns/mohex_games.py <mohex> TreeSearch/patterns/data/mohex_games.jsonl --games N`. Each game starts with two random moves, and the rest are MoHex's own moves at 0.5 s per move.
+2. Fit the weights: `TreeSearch/patterns/train.cpp`. It writes `bot/src/evaluation/PatternWeights.cpp`, and its comment gives the build command.
+
+From 195 games, the learned ratings rate MoHex's move highest 41% of the time on held-back games. The hand-set ratings manage 8%. Use `playout-handset` for the old ratings.
+
 ## Use
 
 The bot always uses playouts: run `bash agents/Dev/build.sh` as usual.
@@ -80,7 +96,8 @@ Run it with `TreeSearch/tests/vs_mohex.py`.
 | --- | --- |
 | Playouts only | 2 / 20 |
 | + bridge chains, must-play, H-search | 1 / 13 (stopped early) |
-| + inferior cells | RESULT |
+| + inferior cells | 3 / 20 |
+| + learned move ratings (from 195 MoHex games) | 8 / 20 |
 
 Recorded games show how much later we see a result than MoHex does. MoHex proves the result 15–25 moves before we do. Most games are lost in the middle game, before either bot can prove anything.
 

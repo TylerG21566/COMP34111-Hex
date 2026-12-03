@@ -1,5 +1,7 @@
 #include "evaluation/PlayoutEvaluator.h"
 
+#include "evaluation/Patterns.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -69,6 +71,12 @@ Evaluation PlayoutEvaluator::evaluate(const Board& board) const {
     Evaluation evaluation;
     if (!options_.priors) {
         evaluation.policy.fill(1.0f);
+        return evaluation;
+    }
+    if (options_.learned && haveLearnedWeights()) {
+        for (int cell = 0; cell < kCells; ++cell) {
+            if (board.isEmpty(cell)) evaluation.policy[cell] = learnedRating(moveFeatures(board, cell));
+        }
         return evaluation;
     }
     const Tables& t = tables();
@@ -176,6 +184,7 @@ std::unique_ptr<Evaluator> makeEvaluator(const std::string& name) {
     options.bridges = name.find("-nobridges") == std::string::npos;
     options.rave = name.find("-norave") == std::string::npos;
     options.priors = name.find("-nopriors") == std::string::npos;
+    options.learned = name.find("-handset") == std::string::npos;
     return std::make_unique<PlayoutEvaluator>(options);
 }
 

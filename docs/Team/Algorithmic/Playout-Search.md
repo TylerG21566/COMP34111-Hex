@@ -8,7 +8,7 @@ The bot can play without a network, the way MoHex did before neural networks. It
 
 The search gives a position a node only after it has had 4 visits (`expandAfter`). Without this, it would use about 2.8 GB of memory per move; with it, about 280 MB.
 
-Move ratings (`PlayoutEvaluator::evaluate`) take the place of the policy head:
+Move ratings (`PlayoutEvaluator::evaluate`) guide which moves the search tries first:
 
 - Cells near the centre are preferred slightly.
 - Cells next to a stone, and cells that make a bridge with your own stone, get twice the rating.
@@ -16,9 +16,9 @@ Move ratings (`PlayoutEvaluator::evaluate`) take the place of the policy head:
 
 ## Use
 
-`EVALUATOR = "playout"` in `agents/Dev/DevAgent.py` (the default on this branch). Then run `bash agents/Dev/build.sh` as usual.
+The bot always uses playouts: run `bash agents/Dev/build.sh` as usual.
 
-In the arena and self-play programs, use `playout` in place of a weights file. To turn a part off, add `-nobridges`, `-norave` or `-nopriors`, for example `playout-norave`.
+In the arena (`bash agents/Dev/build_arena.sh`), name the versions to compare: `playout`, or `uniform` for no playouts. To turn a part off, add `-nobridges`, `-norave` or `-nopriors`, for example `playout-norave`.
 
 ## Results
 

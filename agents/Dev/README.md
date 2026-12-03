@@ -18,12 +18,13 @@ Build again after every C++ change. Inside Docker, build there too: a Mac build 
 python3 Hex.py -p1 "agents.Dev.DevAgent DevAgent" -p2 "agents.DefaultAgents.NaiveAgent NaiveAgent"
 ```
 
-Swap `-p1` and `-p2` to play as Blue. The bot plays with the network in `EvalNetwork/weights/best.bin`.
+Swap `-p1` and `-p2` to play as Blue. The bot scores positions with random playouts and RAVE, with no network: see [docs/Team/Algorithmic/Playout-Search.md](../../docs/Team/Algorithmic/Playout-Search.md).
 
-## Optional: run the network with PyTorch's AOTInductor
+## Optional: compare versions in the arena
 
 ```bash
-HEX_AOTI=1 bash agents/Dev/build.sh
+bash agents/Dev/build_arena.sh
+agents/Dev/arena playout playout-norave 40 10000 8 1
 ```
 
-This links the bot to LibTorch from the installed PyTorch, and compiles `best.bin` into `EvalNetwork/weights/best_aoti/`. Then set `EVALUATOR = "aoti"` in `DevAgent.py`. Details and measurements: [docs/Team/Network/CNN-Support.md](../../docs/Team/Network/CNN-Support.md).
+This plays 40 games between two versions of the bot, at 10,000 simulations per move, and prints the first one's score.

@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "evaluation/PlayoutEvaluator.h"
+#include "game/Connections.h"
+#include "game/HSearch.h"
 #include "mcts/Search.h"
 #include "protocol/Protocol.h"
 
@@ -39,6 +41,72 @@ static std::string nearlyWonByRed(bool blueHasExtraStone) {
         text += (x ? "," : "") + row;
     }
     return text;
+}
+
+// Red: a chain of bridges down the board, with edge templates at both ends.
+// Blue: 5 stones on column 10, out of the way, plus `extra` cells.
+static Board bridgeChain(std::initializer_list<int> extra) {
+    std::string text;
+    for (int x = 0; x < kSize; ++x) text += (x ? "," : "") + std::string(kSize, '0');
+    auto put = [&](int c, char colour) { text[c / kSize * (kSize + 1) + c % kSize] = colour; };
+    for (int c : {cell(1, 6), cell(3, 5), cell(5, 4), cell(7, 3), cell(9, 2)}) put(c, 'R');
+    for (int x : {0, 2, 4, 6, 8}) put(cell(x, 10), 'B');
+    for (int c : extra) put(c, 'B');
+    return Board::fromProtocol(text);
+}
+
+static void testConnections() {
+    const Board chain = bridgeChain({});
+    check(hasVirtualConnection(chain, Colour::Red) && !hasVirtualConnection(chain, Colour::Blue),
+          "connections: a chain of bridges and edge templates connects");
+
+    // Blue has cut into the bridge between (1,6) and (3,5): (2,5) is the only repair
+    const Board cut = bridgeChain({cell(2, 6)});
+    check(!hasVirtualConnection(cut, Colour::Red), "connections: a bridge cut into is not a connection");
+    check(!hasVirtualConnection(bridgeChain({cell(0, 6)}), Colour::Red),
+          "connections: an edge template cut into is not a connection");
+
+    // Without the stone at (5,4), Red threatens to complete the chain there.
+    // Blue must play at (5,4) or in the cells that move would rely on.
+    std::string gap = "";
+    for (int x = 0; x < kSize; ++x) gap += (x ? "," : "") + std::string(kSize, '0');
+    auto put = [&](int c, char colour) { gap[c / kSize * (kSize + 1) + c % kSize] = colour; };
+    for (int c : {cell(1, 6), cell(3, 5), cell(7, 3), cell(9, 2)}) put(c, 'R');
+    for (int c : {cell(0, 10), cell(2, 10), cell(4, 10)}) put(c, 'B');
+    const std::bitset<kCells> must = mustPlay(Board::fromProtocol(gap));
+    check(must[cell(5, 4)] && !must[cell(0, 0)] && must.count() < 20,
+          "connections: must-play keeps the cells that stop a threat, and few others");
+
+    // Red threatens (10,5) and (9,3): Blue cannot stop both
+    std::string doubled = nearlyWonByRed(false);
+    doubled[10 * (kSize + 1) + 4] = 'B';
+    doubled[8 * (kSize + 1) + 0] = '0';
+    check(mustPlay(Board::fromProtocol(doubled)).none(), "connections: must-play is empty against two threats");
+
+    for (const std::string name : {"uniform", "playout"}) {
+        const auto evaluator = makeEvaluator(name);
+        SearchConfig config;
+        config.simulations = 5000;
+        Search search(*evaluator, config);
+        const SearchResult result = search.run(cut);
+        check(result.bestCell == cell(2, 5) && result.proven && result.value == 1.0f,
+              name + " search repairs a cut bridge and knows it has won");
+    }
+}
+
+static void testHSearch() {
+    check(hSearch(bridgeChain({}), Colour::Red).connected, "H-search: finds a chain of bridges");
+    check(!hSearch(bridgeChain({cell(2, 6)}), Colour::Red).connected, "H-search: a cut bridge is not a connection");
+
+    // Red: column 5 from row 2 down to the bottom. Joining the top needs the
+    // third-row edge template (the ziggurat): 8 empty cells.
+    std::string text;
+    for (int x = 0; x < kSize; ++x) text += (x ? "," : "") + std::string(kSize, '0');
+    auto put = [&](int c, char colour) { text[c / kSize * (kSize + 1) + c % kSize] = colour; };
+    for (int x = 2; x < kSize; ++x) put(cell(x, 5), 'R');
+    for (int x = 0; x < 8; ++x) put(cell(x, x < 4 ? 0 : 10), 'B');
+    const HSearchResult zig = hSearch(Board::fromProtocol(text), Colour::Red);
+    check(zig.connected && zig.carrier.count() == 8, "H-search: finds the ziggurat edge template");
 }
 
 // The search must find forced results even when the evaluator knows nothing.
@@ -174,6 +242,8 @@ int main() {
     }
     check(agrees, "findWinningMove agrees with trying every move (500 games)");
 
+    testConnections();
+    testHSearch();
     for (const std::string name : {"uniform", "playout"}) {
         testSearch(name);
         testThreads(name);

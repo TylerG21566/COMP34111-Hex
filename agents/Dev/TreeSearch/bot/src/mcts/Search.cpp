@@ -1,5 +1,8 @@
 #include "mcts/Search.h"
 
+#include "game/Connections.h"
+#include "game/HSearch.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -35,7 +38,24 @@ SearchResult Search::run(const Board& root) {
     nodes_.clear();  // frees the last move's tree
     nodes_.resize(threads);
     float rootValue;
-    nodes_[0].push_back(expand(root, rootValue));
+    std::bitset<kCells> rootMoves = movesToSearch(root);
+    if (config_.connections) {
+        const HSearchResult theirs = hSearch(root, opposite(root.toMove()));
+        if (theirs.connected) {
+            rootMoves.reset();
+        } else {
+            rootMoves &= theirs.mustPlay;
+        }
+    }
+    if (rootMoves.none()) {
+        // Every move loses. Resist as long as possible: block a win in one if
+        // there is one, else search every move.
+        rootMoves = winsAtOnce(root, opposite(root.toMove()));
+        if (rootMoves.none()) {
+            for (int cell = 0; cell < kCells; ++cell) rootMoves[cell] = root.isEmpty(cell);
+        }
+    }
+    nodes_[0].push_back(expand(root, rootValue, rootMoves));
     root_ = nodes_[0].back().get();
 
     // Stop early when a move is proven to win, or at most one does not lose
@@ -87,20 +107,41 @@ SearchResult Search::run(const Board& root) {
     return result;
 }
 
-std::unique_ptr<Search::Node> Search::expand(const Board& board, float& value) const {
+std::bitset<kCells> Search::movesToSearch(const Board& board) const {
+    if (config_.connections) return mustPlay(board);
+    std::bitset<kCells> moves;
+    for (int cell = 0; cell < kCells; ++cell) moves[cell] = board.isEmpty(cell);
+    return moves;
+}
+
+Search::Proof Search::addKnowledge(const Board& board, Node& node) const {
+    const HSearchResult theirs = hSearch(board, opposite(board.toMove()));
+    if (theirs.connected) return Proof::Win;    // the player who just moved has won
+    const HSearchResult ours = hSearch(board, board.toMove());
+    if (ours.connected) return Proof::Loss;     // the player to move has
+    std::lock_guard<SpinLock> guard(node.lock);
+    int open = 0;
+    for (int i = 0; i < node.edgeCount; ++i) {
+        Edge& edge = node.edges[i];
+        if (edge.proof == Proof::None && !theirs.mustPlay[edge.cell]) edge.proof = Proof::Loss;
+        if (edge.proof != Proof::Loss) ++open;
+    }
+    return open == 0 ? Proof::Win : Proof::None;
+}
+
+std::unique_ptr<Search::Node> Search::expand(const Board& board, float& value,
+                                             const std::bitset<kCells>& allowed) const {
     const Evaluation evaluation = evaluator_.evaluate(board);
     value = evaluation.value;
 
     auto node = std::make_unique<Node>();
-    for (int cell = 0; cell < kCells; ++cell) {
-        if (board.isEmpty(cell)) ++node->edgeCount;
-    }
+    node->edgeCount = static_cast<int>(allowed.count());
     node->edges = std::make_unique<Edge[]>(node->edgeCount);
 
     float total = 0.0f;
     int i = 0;
     for (int cell = 0; cell < kCells; ++cell) {
-        if (!board.isEmpty(cell)) continue;
+        if (!allowed[cell]) continue;
         Edge& edge = node->edges[i++];
         edge.cell = static_cast<std::uint8_t>(cell);
         edge.prior = evaluation.policy[cell];
@@ -124,10 +165,14 @@ void Search::work(const Board& root, NodeList& nodes, std::uint64_t seed) {
             stop_ = true;
             break;
         }
-        if (!simulate(root, nodes, path, rng, filled)) {
-            simulations_.fetch_sub(1);
+        // Retry until it runs: giving the claim back could leave the count
+        // short, if another thread has already stopped at the limit
+        bool finished = false;
+        while (!(finished = simulate(root, nodes, path, rng, filled))) {
+            if (std::chrono::steady_clock::now() >= deadline_ || rootDecided()) break;
             std::this_thread::yield();
         }
+        if (!finished) simulations_.fetch_sub(1);
         if (std::chrono::steady_clock::now() >= deadline_ || rootDecided()) stop_ = true;
     }
 }
@@ -149,7 +194,8 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         Edge* edge;
         Node* child;
         Proof proof;
-        bool expandHere = false;
+        bool expandHere = false, firstVisit = false;
+        int visits = 0;  // of the move into the next position
         {
             std::lock_guard<SpinLock> guard(node->lock);
             edge = selectEdge(*node);
@@ -161,6 +207,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
             }
             child = edge->child;
             proof = edge->proof;
+            visits = edge->visits;
             if (child == nullptr && proof == Proof::None) {
                 if (edge->expanding) {
                     removeVirtualLosses(path);
@@ -169,6 +216,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
                 // With playouts, a position needs a few visits before it gets a node
                 expandHere = playouts_ == nullptr || edge->visits + 1 >= config_.expandAfter;
                 edge->expanding = expandHere;
+                firstVisit = edge->visits == 0;
             }
             ++edge->virtualLosses;
         }
@@ -177,24 +225,62 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         if (proof != Proof::None) break;  // backUp() uses the proof
         board.play(edge->cell);
         if (child != nullptr) {
+            // A position visited often enough gets H-search, once
+            if (config_.connections && visits >= config_.knowledgeAfter &&
+                !child->knowledge.exchange(true)) {
+                const Proof decided = addKnowledge(board, *child);
+                if (decided != Proof::None) {
+                    propagateProof(path, decided);
+                    backUp(path, decided == Proof::Win ? 1.0f : -1.0f);
+                    return true;
+                }
+            }
             node = child;
             continue;
         }
 
-        // A new position: this thread scores it, and expands it if it is time
-        if (board.findWinningMove() >= 0) {
-            {
-                std::lock_guard<SpinLock> guard(node->lock);
-                edge->expanding = false;
+        // A new position: this thread scores it, and expands it if it is time.
+        // Whether it is decided never changes, so that is checked only on the
+        // first visit and when it gets a node.
+        if (firstVisit || expandHere) {
+            Proof decided = Proof::None;  // for the move into this position
+            if (board.findWinningMove() >= 0) {
+                decided = Proof::Loss;
+            } else if (config_.connections) {
+                if (hasVirtualConnection(board, opposite(board.toMove()))) {
+                    decided = Proof::Win;
+                } else if (hasVirtualConnection(board, board.toMove())) {
+                    decided = Proof::Loss;
+                }
             }
-            propagateProof(path, Proof::Loss);
-            backUp(path, -1.0f);
-            return true;
+            if (decided != Proof::None) {
+                {
+                    std::lock_guard<SpinLock> guard(node->lock);
+                    edge->expanding = false;
+                }
+                propagateProof(path, decided);
+                backUp(path, decided == Proof::Win ? 1.0f : -1.0f);
+                return true;
+            }
+        }
+        std::bitset<kCells> moves;
+        if (expandHere) {
+            moves = movesToSearch(board);
+            if (moves.none()) {
+                // The side to move cannot stop every threat, so the move into this position wins
+                {
+                    std::lock_guard<SpinLock> guard(node->lock);
+                    edge->expanding = false;
+                }
+                propagateProof(path, Proof::Win);
+                backUp(path, 1.0f);
+                return true;
+            }
         }
         if (playouts_ != nullptr) {
             if (expandHere) {
                 float unused;
-                std::unique_ptr<Node> added = expand(board, unused);
+                std::unique_ptr<Node> added = expand(board, unused, moves);
                 {
                     std::lock_guard<SpinLock> guard(node->lock);
                     edge->child = added.get();
@@ -207,7 +293,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
             return true;
         }
         float value;
-        std::unique_ptr<Node> added = expand(board, value);
+        std::unique_ptr<Node> added = expand(board, value, moves);
         {
             std::lock_guard<SpinLock> guard(node->lock);
             edge->child = added.get();

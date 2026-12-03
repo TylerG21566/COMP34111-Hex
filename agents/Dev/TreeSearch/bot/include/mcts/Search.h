@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,13 @@ struct SearchConfig {
     float cPuct = 1.5f;                         // exploration strength
     int threads = 8;                            // marked games give a bot 8 CPUs
     std::uint64_t seed = 0;
+    // Use virtual connections (game/Connections.h): treat positions where a
+    // side has one as decided, and search only the moves that stop the
+    // opponent's threats to make one
+    bool connections = true;
+    // ... and use H-search (game/HSearch.h), which finds far more but is much
+    // slower, at the root and at each position once its move has this many visits
+    int knowledgeAfter = 1000;
     // Only with playouts (PlayoutEvaluator):
     int expandAfter = 4;            // a move's position gets a node after this many visits
     float raveEquivalence = 1000;   // visits at which a move's own results and RAVE weigh the same
@@ -92,6 +100,7 @@ private:
         SpinLock lock;
         std::unique_ptr<Edge[]> edges;
         int edgeCount = 0;
+        std::atomic<bool> knowledge{false};  // H-search has been run here
     };
     struct Step {
         Node* node;
@@ -99,9 +108,18 @@ private:
     };
     using NodeList = std::vector<std::unique_ptr<Node>>;
 
-    // A node for `board`, which must have no winning move. `value` is set to
-    // the evaluator's value for the side to move.
-    std::unique_ptr<Node> expand(const Board& board, float& value) const;
+    // A node for `board`, which must have no winning move, with a move for
+    // each cell in `allowed` (empty cells only). `value` is set to the
+    // evaluator's value for the side to move.
+    std::unique_ptr<Node> expand(const Board& board, float& value,
+                                 const std::bitset<kCells>& allowed) const;
+    // The cells worth searching at `board`: those that stop the opponent's
+    // threats to connect (mustPlay), or every empty cell
+    std::bitset<kCells> movesToSearch(const Board& board) const;
+    // Runs H-search at `board`, the position at `node`. Returns Win or Loss if
+    // that decides the move into it; otherwise marks the moves that do not
+    // stop the opponent's threats as losses.
+    Proof addKnowledge(const Board& board, Node& node) const;
     // One thread's share of the search. `nodes` keeps the nodes it adds.
     void work(const Board& root, NodeList& nodes, std::uint64_t seed);
     // Returns false if it gave up because another thread was expanding the

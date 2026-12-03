@@ -28,6 +28,9 @@ struct SearchConfig {
     // ... and use H-search (game/HSearch.h), which finds far more but is much
     // slower, at the root and at each position once its move has this many visits
     int knowledgeAfter = 1000;
+    // Fill in dead and captured cells (game/Inferior.h) before looking at a
+    // position, and never search moves into them
+    bool inferior = true;
     // Only with playouts (PlayoutEvaluator):
     int expandAfter = 4;            // a move's position gets a node after this many visits
     float raveEquivalence = 1000;   // visits at which a move's own results and RAVE weigh the same
@@ -113,10 +116,12 @@ private:
     // evaluator's value for the side to move.
     std::unique_ptr<Node> expand(const Board& board, float& value,
                                  const std::bitset<kCells>& allowed) const;
+    // The position with its inferior cells filled in, if config_.inferior
+    Board reduce(const Board& board) const;
     // The cells worth searching at `board`: those that stop the opponent's
     // threats to connect (mustPlay), or every empty cell
     std::bitset<kCells> movesToSearch(const Board& board) const;
-    // Runs H-search at `board`, the position at `node`. Returns Win or Loss if
+    // Runs H-search at `board` (with its inferior cells filled in), the position at `node`. Returns Win or Loss if
     // that decides the move into it; otherwise marks the moves that do not
     // stop the opponent's threats as losses.
     Proof addKnowledge(const Board& board, Node& node) const;

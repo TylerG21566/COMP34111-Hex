@@ -14,6 +14,25 @@ Move ratings (`PlayoutEvaluator::evaluate`) guide which moves the search tries f
 - Cells next to a stone, and cells that make a bridge with your own stone, get twice the rating.
 - Cells that save your broken bridge, or cut the opponent's broken bridge, get 20 times the rating.
 
+## Knowledge: proving and pruning
+
+Playouts only estimate. Four pieces of Hex knowledge let the search prove results and skip bad moves. All four are sound: when they say a position is won, it is. Each was checked against an exact solver on thousands of small positions.
+
+1. **Bridge chains** (`game/Connections.h`). A side is connected if a chain of its groups joins its two sides, with every link solid, or with two empty cells the opponent cannot both take (a bridge, or a two-cell edge template), and no cell used twice. Checked at every new position in the tree: about 0.5 µs.
+2. **Must-play** (`mustPlay` in the same file). For every cell where an opponent stone would give the opponent a bridge chain, the side to move must play in that threat's cells. The search only tries cells common to all threats. If none are common, the position is lost.
+3. **H-search** (`game/HSearch.h`). Anshelevich's method: it builds connections between cells, groups and sides from two rules.
+   - AND joins two connections end to end.
+   - OR combines two-way threats.
+
+   It finds much more than bridge chains, for example the ziggurat (the third-row edge template), but takes about 0.5 ms per call. So it runs at the root, and once at any position whose move has had 1,000 visits (`knowledgeAfter`). Moves outside its must-play are marked as losses.
+4. **Inferior cells** (`game/Inferior.h`).
+   - A cell is **dead** if its colour can never change the winner. This is checked from its six neighbours.
+   - Two empty cells are **captured** by a colour if, whichever one the opponent takes, the colour takes the other and the opponent's stone is dead. An example is the two cells between a second-row stone and its own side.
+
+   Before looking at a position, the search fills these cells in. Dead cells get any colour; captured cells get their owner's. It never searches moves into them, and the fill-in can finish a chain early. About 1 µs per position; it costs about 10% of the simulations.
+
+`SearchConfig::connections` turns 1–3 off, and `SearchConfig::inferior` turns 4 off.
+
 ## Use
 
 The bot always uses playouts: run `bash agents/Dev/build.sh` as usual.
@@ -39,9 +58,36 @@ Changing these settings made no clear difference (all within noise, 40 games eac
 
 Real games through `Hex.py`, against the Python MCTS+RAVE bot in `agents/Group000`: won 7 of 7, as both player 1 and player 2.
 
+Knowledge, in self-play (each version against the same bot without it). None of these is clearly stronger on its own, because self-play games are rarely decided by what the knowledge finds:
+
+| Version | Score |
+| --- | --- |
+| Bridge chains | 27 / 60 and 28 / 60 |
+| Bridge chains + must-play | 27 / 60 and 33 / 60 |
+| Inferior cells (300 ms per move) | 54 / 100 |
+
+### Against MoHex 2.0
+
+MoHex 2.0 (Benzene) is a strong program that won computer Hex olympiads. The match settings:
+
+- 1 s per move for both bots, 8 threads each.
+- No swap.
+- The first move is taken from Benzene's 1-move openings (`11x11-book-1ply`). Each opening is played twice, once with each bot as Red.
+
+Run it with `TreeSearch/tests/vs_mohex.py`.
+
+| Version | Score |
+| --- | --- |
+| Playouts only | 2 / 20 |
+| + bridge chains, must-play, H-search | 1 / 13 (stopped early) |
+| + inferior cells | RESULT |
+
+Recorded games show how much later we see a result than MoHex does. MoHex proves the result 15–25 moves before we do. Most games are lost in the middle game, before either bot can prove anything.
+
 ## Next
 
 - Move ratings that help: patterns learnt from games, as in MoHex.
-- Pruning cells that cannot matter (dead and captured cells).
+- More inferior cells: vulnerable and dominated cells, from larger patterns.
+- More time for the middle game: moves 15–40 decide most games against MoHex.
 - An opening book: Red's first move, and when to swap.
 - Time per move: the speed mark rewards fast moves. Check how much strength 0.25 s or 0.5 s per move costs.

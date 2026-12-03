@@ -13,6 +13,7 @@
 #include "evaluation/PlayoutEvaluator.h"
 #include "game/Connections.h"
 #include "game/HSearch.h"
+#include "game/Inferior.h"
 #include "mcts/Search.h"
 #include "protocol/Protocol.h"
 
@@ -107,6 +108,29 @@ static void testHSearch() {
     for (int x = 0; x < 8; ++x) put(cell(x, x < 4 ? 0 : 10), 'B');
     const HSearchResult zig = hSearch(Board::fromProtocol(text), Colour::Red);
     check(zig.connected && zig.carrier.count() == 8, "H-search: finds the ziggurat edge template");
+}
+
+// A board from stones given as {cell, 'R' or 'B'}
+static Board withStones(std::initializer_list<std::pair<int, char>> stones) {
+    std::string text;
+    for (int x = 0; x < kSize; ++x) text += (x ? "," : "") + std::string(kSize, '0');
+    for (const auto& [c, colour] : stones) text[c / kSize * (kSize + 1) + c % kSize] = colour;
+    return Board::fromProtocol(text);
+}
+
+static void testInferior() {
+    check(inferiorCells(Board()).moves.count() == kCells, "inferior: nothing is pruned on an empty board");
+
+    // (5,5) has Red on four sides in a row: its colour cannot matter
+    const InferiorResult dead = inferiorCells(withStones({{cell(5, 6), 'R'}, {cell(4, 6), 'R'}, {cell(4, 5), 'R'},
+        {cell(5, 4), 'R'}, {cell(0, 0), 'B'}, {cell(0, 10), 'B'}, {cell(10, 0), 'B'}, {cell(10, 10), 'B'}}));
+    check(!dead.moves[cell(5, 5)] && dead.moves[cell(6, 6)], "inferior: a cell walled in by one colour is dead");
+
+    // Red on the second row: the two cells between it and Red's side are Red's
+    const InferiorResult edge = inferiorCells(withStones({{cell(1, 5), 'R'}, {cell(8, 8), 'B'}}));
+    check(edge.filled.at(cell(0, 5)) == Colour::Red && edge.filled.at(cell(0, 6)) == Colour::Red &&
+              edge.moves.count() == kCells - 4,
+          "inferior: Red captures the two cells between its stone and its side");
 }
 
 // The search must find forced results even when the evaluator knows nothing.
@@ -244,6 +268,7 @@ int main() {
 
     testConnections();
     testHSearch();
+    testInferior();
     for (const std::string name : {"uniform", "playout"}) {
         testSearch(name);
         testThreads(name);

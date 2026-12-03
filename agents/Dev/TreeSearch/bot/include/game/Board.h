@@ -31,6 +31,8 @@ public:
     // Places a stone for the side to move and passes the turn.
     // Returns true if that stone wins the game.
     bool play(int cell);
+    // Places a stone of `colour` without passing the turn (for fill-in)
+    void fill(int cell, Colour colour) { cells_[cell] = colour; }
 
     // A cell where the side to move wins at once, or -1 if there is none.
     int findWinningMove() const;

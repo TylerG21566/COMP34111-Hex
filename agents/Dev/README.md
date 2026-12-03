@@ -28,3 +28,13 @@ agents/Dev/arena playout playout-norave 40 10000 8 1
 ```
 
 This plays 40 games between two versions of the bot, at 10,000 simulations per move, and prints the first one's score.
+
+## Optional: play MoHex 2.0
+
+Build MoHex from [Benzene](https://github.com/cgao3/benzene-vanilla-cmake) first. Then:
+
+```bash
+python3 agents/Dev/TreeSearch/tests/vs_mohex.py <mohex binary> <benzene>/tournament/openings/11x11-book-1ply --games 20
+```
+
+This plays each opening twice, once with each bot as Red, at 1 s per move. Add `--record FOLDER` to save every move with both bots' estimates. Add `--swap` to start from an empty board with the swap rule on.

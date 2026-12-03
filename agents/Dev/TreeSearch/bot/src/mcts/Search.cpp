@@ -2,6 +2,7 @@
 
 #include "game/Connections.h"
 #include "game/HSearch.h"
+#include "game/Inferior.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,9 +39,10 @@ SearchResult Search::run(const Board& root) {
     nodes_.clear();  // frees the last move's tree
     nodes_.resize(threads);
     float rootValue;
-    std::bitset<kCells> rootMoves = movesToSearch(root);
+    const Board view = reduce(root);
+    std::bitset<kCells> rootMoves = movesToSearch(view);
     if (config_.connections) {
-        const HSearchResult theirs = hSearch(root, opposite(root.toMove()));
+        const HSearchResult theirs = hSearch(view, opposite(view.toMove()));
         if (theirs.connected) {
             rootMoves.reset();
         } else {
@@ -55,7 +57,7 @@ SearchResult Search::run(const Board& root) {
             for (int cell = 0; cell < kCells; ++cell) rootMoves[cell] = root.isEmpty(cell);
         }
     }
-    nodes_[0].push_back(expand(root, rootValue, rootMoves));
+    nodes_[0].push_back(expand(view, rootValue, rootMoves));
     root_ = nodes_[0].back().get();
 
     // Stop early when a move is proven to win, or at most one does not lose
@@ -107,6 +109,10 @@ SearchResult Search::run(const Board& root) {
     return result;
 }
 
+Board Search::reduce(const Board& board) const {
+    return config_.inferior ? inferiorCells(board).filled : board;
+}
+
 std::bitset<kCells> Search::movesToSearch(const Board& board) const {
     if (config_.connections) return mustPlay(board);
     std::bitset<kCells> moves;
@@ -114,7 +120,8 @@ std::bitset<kCells> Search::movesToSearch(const Board& board) const {
     return moves;
 }
 
-Search::Proof Search::addKnowledge(const Board& board, Node& node) const {
+Search::Proof Search::addKnowledge(const Board& position, Node& node) const {
+    const Board board = reduce(position);
     const HSearchResult theirs = hSearch(board, opposite(board.toMove()));
     if (theirs.connected) return Proof::Win;    // the player who just moved has won
     const HSearchResult ours = hSearch(board, board.toMove());
@@ -241,15 +248,17 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
 
         // A new position: this thread scores it, and expands it if it is time.
         // Whether it is decided never changes, so that is checked only on the
-        // first visit and when it gets a node.
+        // first visit and when it gets a node. All of it looks at the position
+        // with its inferior cells filled in, which has the same winner.
+        const Board view = reduce(board);
         if (firstVisit || expandHere) {
             Proof decided = Proof::None;  // for the move into this position
-            if (board.findWinningMove() >= 0) {
+            if (view.findWinningMove() >= 0) {
                 decided = Proof::Loss;
-            } else if (config_.connections) {
-                if (hasVirtualConnection(board, opposite(board.toMove()))) {
+            } else if (config_.connections || config_.inferior) {  // inferior: fill-in can finish a chain
+                if (hasVirtualConnection(view, opposite(view.toMove()))) {
                     decided = Proof::Win;
-                } else if (hasVirtualConnection(board, board.toMove())) {
+                } else if (hasVirtualConnection(view, view.toMove())) {
                     decided = Proof::Loss;
                 }
             }
@@ -265,7 +274,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         }
         std::bitset<kCells> moves;
         if (expandHere) {
-            moves = movesToSearch(board);
+            moves = movesToSearch(view);
             if (moves.none()) {
                 // The side to move cannot stop every threat, so the move into this position wins
                 {
@@ -280,7 +289,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         if (playouts_ != nullptr) {
             if (expandHere) {
                 float unused;
-                std::unique_ptr<Node> added = expand(board, unused, moves);
+                std::unique_ptr<Node> added = expand(view, unused, moves);
                 {
                     std::lock_guard<SpinLock> guard(node->lock);
                     edge->child = added.get();
@@ -288,12 +297,12 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
                 }
                 nodes.push_back(std::move(added));
             }
-            const float value = playouts_->playout(board, rng, filled);
+            const float value = playouts_->playout(view, rng, filled);
             backUp(path, -value, &filled);
             return true;
         }
         float value;
-        std::unique_ptr<Node> added = expand(board, value, moves);
+        std::unique_ptr<Node> added = expand(view, value, moves);
         {
             std::lock_guard<SpinLock> guard(node->lock);
             edge->child = added.get();

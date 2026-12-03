@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
 
 #include "evaluation/Evaluator.h"
 
@@ -30,7 +32,7 @@ struct PlayoutOptions {
     bool priors = true;   // rate moves by patterns, not all the same
 };
 
-// Scores positions without a network, as MoHex did: the search plays random
+// Scores positions as MoHex did: the search plays random
 // games to the end from each new position (playouts) and keeps RAVE
 // statistics, and evaluate() rates moves by simple patterns.
 class PlayoutEvaluator : public Evaluator {
@@ -51,5 +53,10 @@ public:
 private:
     PlayoutOptions options_;
 };
+
+// The evaluator called `name`: "playout" (add -nobridges, -norave or
+// -nopriors to turn parts off), or "uniform" (no playouts, solver only).
+// Throws std::invalid_argument for any other name.
+std::unique_ptr<Evaluator> makeEvaluator(const std::string& name);
 
 }  // namespace hex

@@ -3,9 +3,8 @@
 
 namespace hex {
 
-// Value 0 and equal priors: search guided only by the solver. Used to play the
-// first self-play games before any network has been trained, because random
-// weights give biased values, not neutral ones.
+// Value 0 and equal priors: search guided only by the solver. A baseline for
+// the arena and the tests.
 class UniformEvaluator : public Evaluator {
 public:
     Evaluation evaluate(const Board&) const override {

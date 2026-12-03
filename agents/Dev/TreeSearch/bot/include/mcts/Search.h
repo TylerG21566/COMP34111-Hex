@@ -19,9 +19,6 @@ struct SearchConfig {
     std::chrono::milliseconds timeLimit{1000};  // per move, at most
     float cPuct = 1.5f;                         // exploration strength
     int threads = 8;                            // marked games give a bot 8 CPUs
-    // Self-play vars - Noise mixed into the root priors so gamesvary
-    float noiseFraction = 0.0f;
-    float noiseAlpha = 0.08f;
     std::uint64_t seed = 0;
     // Only with playouts (PlayoutEvaluator):
     int expandAfter = 4;            // a move's position gets a node after this many visits
@@ -125,7 +122,7 @@ private:
     static bool hasProvenWin(const Node& node);
 
     const Evaluator& evaluator_;
-    const PlayoutEvaluator* playouts_;  // null with a network
+    const PlayoutEvaluator* playouts_;  // null without playouts (UniformEvaluator)
     SearchConfig config_;
     Colour rootToMove_ = Colour::Red;
     Node* root_ = nullptr;
@@ -134,7 +131,6 @@ private:
     std::atomic<int> simulations_{0};
     std::atomic<bool> stop_{false};
 
-    void addRootNoise();
     std::mt19937_64 rng_;
 };
 

@@ -37,8 +37,6 @@ SearchResult Search::run(const Board& root) {
     float rootValue;
     nodes_[0].push_back(expand(root, rootValue));
     root_ = nodes_[0].back().get();
-    
-    addRootNoise();
 
     // Stop early when a move is proven to win, or at most one does not lose
     simulations_ = 0;
@@ -327,22 +325,6 @@ Search::Edge* Search::selectEdge(const Node& node) const {
         }
     }
     return best;
-}
-
-void Search::addRootNoise() {
-    if (config_.noiseFraction <= 0.0f || root_->edgeCount == 0) return;
-    // Dirichlet(alpha) = independent Gamma(alpha, 1) samples, normalised.
-    // double, because with alpha = 0.08 most samples are tiny and float can round them to 0.
-    std::gamma_distribution<double> gamma(config_.noiseAlpha, 1.0);
-    std::vector<double> noise(root_->edgeCount);
-    double total = 0.0;
-    for (double& n : noise) total += n = gamma(rng_);
-    if (total <= 0.0) return;
-    const float f = config_.noiseFraction;
-    for (int i = 0; i < root_->edgeCount; ++i) {
-        Edge& edge = root_->edges[i];
-        edge.prior = (1.0f - f) * edge.prior + f * static_cast<float>(noise[i] / total);
-    }
 }
 
 }  // namespace hex

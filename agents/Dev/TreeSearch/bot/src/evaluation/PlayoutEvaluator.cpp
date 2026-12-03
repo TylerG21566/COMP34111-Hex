@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <stdexcept>
+
+#include "evaluation/UniformEvaluator.h"
 
 namespace hex {
 
@@ -164,6 +167,16 @@ float PlayoutEvaluator::playout(const Board& board, Rng& rng,
         }
     }
     return (redWins == (board.toMove() == Colour::Red)) ? 1.0f : -1.0f;
+}
+
+std::unique_ptr<Evaluator> makeEvaluator(const std::string& name) {
+    if (name == "uniform") return std::make_unique<UniformEvaluator>();
+    if (name.rfind("playout", 0) != 0) throw std::invalid_argument("unknown evaluator " + name);
+    PlayoutOptions options;
+    options.bridges = name.find("-nobridges") == std::string::npos;
+    options.rave = name.find("-norave") == std::string::npos;
+    options.priors = name.find("-nopriors") == std::string::npos;
+    return std::make_unique<PlayoutEvaluator>(options);
 }
 
 }  // namespace hex

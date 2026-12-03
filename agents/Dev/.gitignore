@@ -1,12 +1,3 @@
-# Compiled by build.sh
+# Compiled by build.sh and build_arena.sh
 /cpp_agent
-/selfplay
 /arena
-/EvalNetwork/weights/best_aoti/
-/EvalNetwork/weights/best_aoti.tmp/
-
-# Generated while training (the folders themselves stay in git)
-/EvalNetwork/training/data/*
-/EvalNetwork/training/checkpoints/*
-/EvalNetwork/training/runs/*
-!.gitkeep

@@ -1,6 +1,5 @@
-// The program DevAgent.py starts: cpp_agent <R|B> <board size> <network>
-// The network is "playout" (no network), a weights file from export.py, or a
-// folder from aoti_export.py (only in builds with HEX_AOTI=1).
+// The program DevAgent.py starts: cpp_agent <R|B> <board size> [evaluator]
+// The evaluator is "playout" (the default) or another name makeEvaluator knows.
 // The colour is not used: the board in each message gives the side to move,
 // which stays correct when either player swaps.
 
@@ -9,14 +8,14 @@
 #include <memory>
 #include <string>
 
-#include "evaluation/AotiEvaluator.h"
+#include "evaluation/PlayoutEvaluator.h"
 #include "mcts/Search.h"
 #include "protocol/Protocol.h"
 
 namespace {
 
 // Red's first move. A fixed move off the centre, so that it is not an obvious
-// swap; a trained network could choose it instead.
+// swap.
 // If Blue (2nd move), use distance from center as heuristic for determing if swap or not
 // Should swap if distance is <= distance between C2 and center
 constexpr int kOpeningCell = 1 * hex::kSize + 2;
@@ -60,8 +59,8 @@ std::string chooseReply(hex::Search& search, const hex::Request& request) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::cerr << "usage: cpp_agent <R|B> <board size> <network>\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: cpp_agent <R|B> <board size> [evaluator]\n";
         return 1;
     }
     if (std::string(argv[2]) != std::to_string(hex::kSize)) {
@@ -72,13 +71,12 @@ int main(int argc, char** argv) {
     hex::SearchConfig config;
     std::unique_ptr<hex::Evaluator> evaluator;
     try {
-        evaluator = hex::loadEvaluator(argv[3], config.threads);
+        evaluator = hex::makeEvaluator(argc == 4 ? argv[3] : "playout");
     } catch (const std::exception& e) {
         std::cerr << "cpp_agent: " << e.what() << "\n";
         return 1;
     }
-    // Playouts are cheap: only the time limit stops the search
-    if (evaluator->playouts() != nullptr) config.simulations = 100'000'000;
+    config.simulations = 100'000'000;  // playouts are cheap: only the time limit stops the search
     hex::Search search(*evaluator, config);
 
     std::string line;

@@ -12,7 +12,6 @@ and both connect rows 1 and 11.
 """
 
 import argparse
-import os
 import subprocess
 import time
 from pathlib import Path
@@ -76,8 +75,7 @@ class MoHex:
 class OurBot:
     def __init__(self, binary, evaluator):
         self.process = subprocess.Popen([binary, "R", str(N), evaluator], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                        env={**os.environ, "OMP_NUM_THREADS": "1"})
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 
     def move(self, board, turn):
         rows = ",".join("".join("0RB"[board[x * N + y]] for y in range(N)) for x in range(N))

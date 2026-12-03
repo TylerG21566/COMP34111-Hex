@@ -1,7 +1,8 @@
-// arena <network A> <network B> [games] [simulations] [parallel] [seed]
-// Plays A against B and prints A's score. Games come in pairs: the same random
-// 2-move opening, once with each network as Red, so neither gets an easier start.
-// The last line is "score <A's wins> <games>", for loop.py.
+// arena <evaluator A> <evaluator B> [games] [simulations] [parallel] [seed]
+// Plays A against B and prints A's score. Evaluators are named as in
+// makeEvaluator, e.g. playout, playout-norave or uniform. Games come in pairs:
+// the same random 2-move opening, once with each as Red, so neither gets an
+// easier start. The last line is "score <A's wins> <games>".
 
 #include <atomic>
 #include <chrono>
@@ -12,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "evaluation/AotiEvaluator.h"  // loadEvaluator
+#include "evaluation/PlayoutEvaluator.h"  // makeEvaluator
 #include "mcts/Search.h"
 
 using namespace hex;
@@ -32,14 +33,14 @@ bool redWins(Board board, const Evaluator& red, const Evaluator& blue, int simul
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "usage: arena <network A> <network B> [games] [simulations] [parallel] [seed]\n";
+        std::cerr << "usage: arena <evaluator A> <evaluator B> [games] [simulations] [parallel] [seed]\n";
         return 1;
     }
     const int games = argc > 3 ? std::stoi(argv[3]) : 100;
     const int simulations = argc > 4 ? std::stoi(argv[4]) : 200;
     const int parallel = argc > 5 ? std::stoi(argv[5]) : 8;
     const unsigned seed = argc > 6 ? std::stoul(argv[6]) : 1;
-    const auto a = loadEvaluator(argv[1], parallel), b = loadEvaluator(argv[2], parallel);
+    const auto a = makeEvaluator(argv[1]), b = makeEvaluator(argv[2]);
 
     std::atomic<int> next{0}, aWins{0}, played{0};
     auto worker = [&] {

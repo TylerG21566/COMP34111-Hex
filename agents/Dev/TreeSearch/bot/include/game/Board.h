@@ -25,6 +25,8 @@ public:
     Colour at(int cell) const { return cells_[cell]; }
     bool isEmpty(int cell) const { return cells_[cell] == Colour::Empty; }
     Colour toMove() const { return toMove_; }
+    // The cell of the last stone played, or -1 if unknown (fromProtocol)
+    int lastMove() const { return lastMove_; }
 
     // Places a stone for the side to move and passes the turn.
     // Returns true if that stone wins the game.
@@ -42,6 +44,7 @@ private:
 
     std::array<Colour, kCells> cells_{};
     Colour toMove_ = Colour::Red;
+    int lastMove_ = -1;
 };
 
 }  // namespace hex

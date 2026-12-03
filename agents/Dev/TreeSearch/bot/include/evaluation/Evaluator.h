@@ -14,12 +14,16 @@ struct Evaluation {
     std::array<float, kCells> policy{};
 };
 
+class PlayoutEvaluator;
+
 // Scores positions for the search. The search calls evaluate() from several
 // threads at once, so it must not change shared state.
 class Evaluator {
 public:
     virtual ~Evaluator() = default;
     virtual Evaluation evaluate(const Board& board) const = 0;
+    // Not null if the search should score positions with random playouts
+    virtual const PlayoutEvaluator* playouts() const { return nullptr; }
 };
 
 }  // namespace hex

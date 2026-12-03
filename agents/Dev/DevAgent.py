@@ -10,13 +10,18 @@ from src.Move import Move
 
 # The compiled C++ agent. Change this to launch a different program.
 CPP_AGENT = Path(__file__).resolve().parent / "cpp_agent"
-# How the C++ agent runs its network:
+# How the C++ agent scores positions:
+#   "playout"  no network: random playouts, RAVE and move patterns (MoHex-style)
 #   "network"  our own code, with the weights file from EvalNetwork/training/export.py
 #   "aoti"     PyTorch's AOTInductor, with the folder that "HEX_AOTI=1 bash build.sh"
 #              compiles from that weights file (see build.sh to make it the default)
-EVALUATOR = "network"
+EVALUATOR = "playout"
 _WEIGHTS_FOLDER = Path(__file__).resolve().parent / "EvalNetwork" / "weights"
-WEIGHTS = _WEIGHTS_FOLDER / ("best_aoti" if EVALUATOR == "aoti" else "best.bin")
+WEIGHTS = {
+    "playout": "playout",
+    "network": _WEIGHTS_FOLDER / "best.bin",
+    "aoti": _WEIGHTS_FOLDER / "best_aoti",
+}[EVALUATOR]
 # Each of the C++ agent's search threads runs its own evaluations, so libraries
 # must not start more threads: they would compete for the 8 CPUs, and could use
 # CPU time while the agent is paused (which the marking checks).
@@ -54,7 +59,7 @@ class DevAgent(AgentBase):
 
         if not Path(cpp_agent).is_file():
             raise FileNotFoundError(f"C++ agent not found at {cpp_agent}: compile it first.")
-        if not Path(weights).exists():
+        if weights != "playout" and not Path(weights).exists():
             raise FileNotFoundError(f"Network not found at {weights}: export one first.")
 
         # stderr is not piped, so C++ debug output goes to the terminal

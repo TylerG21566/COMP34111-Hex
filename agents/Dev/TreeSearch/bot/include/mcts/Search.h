@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "evaluation/Evaluator.h"
+#include "evaluation/PlayoutEvaluator.h"
 #include "game/Board.h"
 
 namespace hex {
@@ -22,6 +23,9 @@ struct SearchConfig {
     float noiseFraction = 0.0f;
     float noiseAlpha = 0.08f;
     std::uint64_t seed = 0;
+    // Only with playouts (PlayoutEvaluator):
+    int expandAfter = 4;            // a move's position gets a node after this many visits
+    float raveEquivalence = 1000;   // visits at which a move's own results and RAVE weigh the same
 };
 
 struct SearchResult {
@@ -35,8 +39,13 @@ struct SearchResult {
 };
 
 // Monte Carlo tree search with the PUCT rule, as in AlphaZero: leaves are
-// scored by the evaluator and there are no random playouts. Results that are
-// certain replace the evaluator's estimates (MCTS-Solver).
+// scored by the evaluator. Results that are certain replace the evaluator's
+// estimates (MCTS-Solver).
+//
+// With a PlayoutEvaluator, leaves are scored by a random playout instead, as
+// in MoHex: a position gets a node only after a few visits, and each move also
+// keeps RAVE statistics (the results of every simulation in which its player
+// played that cell later on), which give each move a rough value early.
 //
 // Several threads search one shared tree. While a thread is inside a move, the
 // move counts as a loss for it (a "virtual loss"), so the other threads spread
@@ -46,7 +55,8 @@ class Search {
 public:
     // The evaluator is called from several threads at once.
     Search(const Evaluator& evaluator, SearchConfig config)
-        : evaluator_(evaluator), config_(config), rng_(config.seed) {}
+        : evaluator_(evaluator), playouts_(evaluator.playouts()), config_(config),
+          rng_(config.seed) {}
 
     // The board must have an empty cell and no winner.
     SearchResult run(const Board& root);
@@ -74,6 +84,8 @@ private:
         float valueSum = 0.0f;
         int visits = 0;
         int virtualLosses = 0;    // threads inside this move now
+        float raveSum = 0.0f;
+        int raveVisits = 0;
         Node* child = nullptr;    // null until expanded
         std::uint8_t cell = 0;
         Proof proof = Proof::None;
@@ -94,12 +106,15 @@ private:
     // the evaluator's value for the side to move.
     std::unique_ptr<Node> expand(const Board& board, float& value) const;
     // One thread's share of the search. `nodes` keeps the nodes it adds.
-    void work(const Board& root, NodeList& nodes);
+    void work(const Board& root, NodeList& nodes, std::uint64_t seed);
     // Returns false if it gave up because another thread was expanding the
     // same position.
-    bool simulate(const Board& root, NodeList& nodes, std::vector<Step>& path);
-    // These take the locks themselves
-    void backUp(const std::vector<Step>& path, float value) const;
+    bool simulate(const Board& root, NodeList& nodes, std::vector<Step>& path, Rng& rng,
+                  std::array<Colour, kCells>& filled);
+    // These take the locks themselves. `filled` is the playout's full board,
+    // for RAVE, or null.
+    void backUp(const std::vector<Step>& path, float value,
+                const std::array<Colour, kCells>* filled = nullptr) const;
     static void removeVirtualLosses(const std::vector<Step>& path);
     // Records the proof on the last move of the path and follows it up the tree
     static void propagateProof(const std::vector<Step>& path, Proof proof);
@@ -110,7 +125,9 @@ private:
     static bool hasProvenWin(const Node& node);
 
     const Evaluator& evaluator_;
+    const PlayoutEvaluator* playouts_;  // null with a network
     SearchConfig config_;
+    Colour rootToMove_ = Colour::Red;
     Node* root_ = nullptr;
     std::vector<NodeList> nodes_;  // the tree: one list per thread
     std::chrono::steady_clock::time_point deadline_;

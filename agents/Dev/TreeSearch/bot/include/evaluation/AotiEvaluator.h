@@ -27,9 +27,10 @@ private:
     std::unique_ptr<Model> model_;
 };
 
-// The evaluator for `path`: a folder from aoti_export.py runs with
-// AotiEvaluator (only in builds with HEX_AOTI=1), and any other file is a
-// weights file from export.py, run with NetworkEvaluator. Throws
+// The evaluator for `path`: "uniform", "playout" (PlayoutEvaluator; add
+// -nobridges, -norave or -nopriors to turn parts off), a folder from
+// aoti_export.py run with AotiEvaluator (only in builds with HEX_AOTI=1), or a
+// weights file from export.py run with NetworkEvaluator. Throws
 // std::runtime_error if it cannot be loaded.
 std::unique_ptr<Evaluator> loadEvaluator(const std::string& path, int threads);
 

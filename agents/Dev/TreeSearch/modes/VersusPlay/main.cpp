@@ -1,6 +1,6 @@
 // The program DevAgent.py starts: cpp_agent <R|B> <board size> <network>
-// The network is a weights file from export.py, or a folder from aoti_export.py
-// (only in builds with HEX_AOTI=1).
+// The network is "playout" (no network), a weights file from export.py, or a
+// folder from aoti_export.py (only in builds with HEX_AOTI=1).
 // The colour is not used: the board in each message gives the side to move,
 // which stays correct when either player swaps.
 
@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const hex::SearchConfig config;
+    hex::SearchConfig config;
     std::unique_ptr<hex::Evaluator> evaluator;
     try {
         evaluator = hex::loadEvaluator(argv[3], config.threads);
@@ -77,6 +77,8 @@ int main(int argc, char** argv) {
         std::cerr << "cpp_agent: " << e.what() << "\n";
         return 1;
     }
+    // Playouts are cheap: only the time limit stops the search
+    if (evaluator->playouts() != nullptr) config.simulations = 100'000'000;
     hex::Search search(*evaluator, config);
 
     std::string line;

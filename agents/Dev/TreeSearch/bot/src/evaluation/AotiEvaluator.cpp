@@ -4,6 +4,8 @@
 #include <stdexcept>
 
 #include "evaluation/NetworkEvaluator.h"
+#include "evaluation/PlayoutEvaluator.h"
+#include "evaluation/UniformEvaluator.h"
 
 #ifdef HEX_WITH_AOTI
 #include <ATen/ATen.h>
@@ -76,6 +78,15 @@ Evaluation AotiEvaluator::evaluate(const Board&) const { return {}; }
 #endif
 
 std::unique_ptr<Evaluator> loadEvaluator(const std::string& path, int threads) {
+    if (path == "uniform") return std::make_unique<UniformEvaluator>();
+    if (path.rfind("playout", 0) == 0) {
+        // "playout", or e.g. "playout-norave-nobridges" to turn parts off
+        PlayoutOptions options;
+        options.bridges = path.find("-nobridges") == std::string::npos;
+        options.rave = path.find("-norave") == std::string::npos;
+        options.priors = path.find("-nopriors") == std::string::npos;
+        return std::make_unique<PlayoutEvaluator>(options);
+    }
     if (std::filesystem::is_directory(path)) return std::make_unique<AotiEvaluator>(path, threads);
     return std::make_unique<NetworkEvaluator>(Network::load(path));
 }

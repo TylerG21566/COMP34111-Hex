@@ -30,6 +30,8 @@ SearchResult Search::run(const Board& root) {
     }
 
     const int threads = std::max(1, config_.threads);
+    rootToMove_ = root.toMove();
+    const std::uint64_t seed = rng_();
     nodes_.clear();  // frees the last move's tree
     nodes_.resize(threads);
     float rootValue;
@@ -43,9 +45,9 @@ SearchResult Search::run(const Board& root) {
     stop_ = rootDecided();
     std::vector<std::thread> helpers;
     for (int i = 1; i < threads && !stop_; ++i) {
-        helpers.emplace_back([this, &root, i] { work(root, nodes_[i]); });
+        helpers.emplace_back([this, &root, i, seed] { work(root, nodes_[i], seed + i); });
     }
-    work(root, nodes_[0]);
+    work(root, nodes_[0], seed);
     for (std::thread& helper : helpers) helper.join();
     result.simulations = simulations_;
 
@@ -113,8 +115,10 @@ std::unique_ptr<Search::Node> Search::expand(const Board& board, float& value) c
     return node;
 }
 
-void Search::work(const Board& root, NodeList& nodes) {
+void Search::work(const Board& root, NodeList& nodes, std::uint64_t seed) {
     std::vector<Step> path;
+    Rng rng(seed);
+    std::array<Colour, kCells> filled;
     while (!stop_.load(std::memory_order_relaxed)) {
         // Claim a simulation first, so that the limit is never passed
         if (simulations_.fetch_add(1) >= config_.simulations) {
@@ -122,7 +126,7 @@ void Search::work(const Board& root, NodeList& nodes) {
             stop_ = true;
             break;
         }
-        if (!simulate(root, nodes, path)) {
+        if (!simulate(root, nodes, path, rng, filled)) {
             simulations_.fetch_sub(1);
             std::this_thread::yield();
         }
@@ -135,7 +139,8 @@ bool Search::rootDecided() {
     return hasProvenWin(*root_) || openMoves(*root_) <= 1;
 }
 
-bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& path) {
+bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& path, Rng& rng,
+                      std::array<Colour, kCells>& filled) {
     Board board = root;
     path.clear();
     Node* node = root_;
@@ -146,6 +151,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         Edge* edge;
         Node* child;
         Proof proof;
+        bool expandHere = false;
         {
             std::lock_guard<SpinLock> guard(node->lock);
             edge = selectEdge(*node);
@@ -162,7 +168,9 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
                     removeVirtualLosses(path);
                     return false;
                 }
-                edge->expanding = true;
+                // With playouts, a position needs a few visits before it gets a node
+                expandHere = playouts_ == nullptr || edge->visits + 1 >= config_.expandAfter;
+                edge->expanding = expandHere;
             }
             ++edge->virtualLosses;
         }
@@ -175,7 +183,7 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
             continue;
         }
 
-        // A new position: this thread expands it
+        // A new position: this thread scores it, and expands it if it is time
         if (board.findWinningMove() >= 0) {
             {
                 std::lock_guard<SpinLock> guard(node->lock);
@@ -183,6 +191,21 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
             }
             propagateProof(path, Proof::Loss);
             backUp(path, -1.0f);
+            return true;
+        }
+        if (playouts_ != nullptr) {
+            if (expandHere) {
+                float unused;
+                std::unique_ptr<Node> added = expand(board, unused);
+                {
+                    std::lock_guard<SpinLock> guard(node->lock);
+                    edge->child = added.get();
+                    edge->expanding = false;
+                }
+                nodes.push_back(std::move(added));
+            }
+            const float value = playouts_->playout(board, rng, filled);
+            backUp(path, -value, &filled);
             return true;
         }
         float value;
@@ -202,16 +225,31 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
     return true;
 }
 
-void Search::backUp(const std::vector<Step>& path, float value) const {
+void Search::backUp(const std::vector<Step>& path, float value,
+                    const std::array<Colour, kCells>* filled) const {
     // `value` is for the player who made the last move on the path. What is
     // good for one player is bad for the other.
-    for (auto step = path.rbegin(); step != path.rend(); ++step) {
-        std::lock_guard<SpinLock> guard(step->node->lock);
-        Edge& edge = *step->edge;
+    const bool rave = filled != nullptr && playouts_->options().rave;
+    for (std::size_t depth = path.size(); depth-- > 0;) {
+        const Step& step = path[depth];
+        std::lock_guard<SpinLock> guard(step.node->lock);
+        Edge& edge = *step.edge;
         if (edge.proof != Proof::None) value = edge.proof == Proof::Win ? 1.0f : -1.0f;
         edge.virtualLosses -= 1;
         edge.visits += 1;
         edge.valueSum += value;
+        if (rave) {
+            // Every move at this node whose cell its player took later in
+            // the simulation shares the result
+            const Colour mover = depth % 2 == 0 ? rootToMove_ : opposite(rootToMove_);
+            for (int i = 0; i < step.node->edgeCount; ++i) {
+                Edge& other = step.node->edges[i];
+                if ((*filled)[other.cell] == mover) {
+                    other.raveVisits += 1;
+                    other.raveSum += value;
+                }
+            }
+        }
         value = -value;
     }
 }
@@ -275,7 +313,13 @@ Search::Edge* Search::selectEdge(const Node& node) const {
         Edge& edge = node.edges[i];
         if (edge.proof == Proof::Loss) continue;
         const int n = edge.visits + edge.virtualLosses;
-        const float q = n > 0 ? (edge.valueSum - edge.virtualLosses) / n : unvisitedValue;
+        float q = n > 0 ? (edge.valueSum - edge.virtualLosses) / n : unvisitedValue;
+        if (edge.raveVisits > 0) {
+            // Mostly RAVE at first, then mostly the move's own results
+            const float r = static_cast<float>(edge.raveVisits);
+            const float beta = r / (r + n + r * n / config_.raveEquivalence);
+            q = (1.0f - beta) * q + beta * edge.raveSum / r;
+        }
         const float score = q + explore * edge.prior / (1 + n);
         if (score > bestScore) {
             bestScore = score;

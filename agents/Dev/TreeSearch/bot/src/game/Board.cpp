@@ -60,6 +60,7 @@ Board Board::fromProtocol(const std::string& text) {
 bool Board::play(int cell) {
     cells_[cell] = toMove_;
     toMove_ = opposite(toMove_);
+    lastMove_ = cell;
     return connectsSides(cell);
 }
 

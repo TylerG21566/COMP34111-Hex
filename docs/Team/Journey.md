@@ -78,6 +78,7 @@ It needs no network and no generations. The result is a table of about 6,000 num
 We planned 4,000 games but stopped after 195, because generating them kept the laptop busy for hours. Even so:
 - **Predicting MoHex:** the learned ratings picked MoHex's move as their top choice 41% of the time, on games held back from training. The hand-set ratings managed 8%.
 - **Against MoHex:** **8 / 20**, against 3 / 20 before, with the same setup as every earlier test. That is our best result by far. We won with both colours in two openings (a4 and a8), which no earlier version managed.
+- **Without any prior:** the same bot, with every move given the same prior, won **0 / 20**. So the prior matters a great deal. Our hand-set rules gave 3 / 20, and the learned weights 8 / 20.
 
 ## Where next
 

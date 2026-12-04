@@ -98,6 +98,7 @@ Run it with `TreeSearch/tests/vs_mohex.py`.
 | + bridge chains, must-play, H-search | 1 / 13 (stopped early) |
 | + inferior cells | 3 / 20 |
 | + learned move ratings (from 195 MoHex games) | 8 / 20 |
+| The same, with no prior (every move rated the same) | 0 / 20 |
 
 Recorded games show how much later we see a result than MoHex does. MoHex proves the result 15–25 moves before we do. Most games are lost in the middle game, before either bot can prove anything.
 

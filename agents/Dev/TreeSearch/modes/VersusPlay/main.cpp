@@ -10,48 +10,20 @@
 #include <string>
 
 #include "evaluation/PlayoutEvaluator.h"
+#include "game/Opening.h"
 #include "mcts/Search.h"
 #include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
 
 namespace {
 
-// Red's first move. A fixed move off the centre, so that it is not an obvious
-// swap.
-// If Blue (2nd move), use distance from center as heuristic for determing if swap or not
-// Should swap if distance is <= distance between C2 and center
-constexpr int kOpeningCell = 1 * hex::kSize + 2;
-
-constexpr int absolute(int value) { return value < 0 ? -value : value; }
-
-constexpr int hexDistance(int first, int second) {
-    const int dx = first / hex::kSize - second / hex::kSize;
-    const int dy = first % hex::kSize - second % hex::kSize;
-    const int dz = dx + dy;
-    const int ax = absolute(dx), ay = absolute(dy), az = absolute(dz);
-    return ax > ay ? (ax > az ? ax : az) : (ay > az ? ay : az);
-}
-
-bool shouldSwapForOpening(const hex::Board& board) {
-    int openingMove = -1;
-    for (int cell = 0; cell < hex::kCells; ++cell) {
-        if (board.isEmpty(cell)) continue;
-        if (openingMove >= 0) return false;
-        openingMove = cell;
-    }
-    if (openingMove < 0) return false;
-
-    constexpr int center = (hex::kSize / 2) * hex::kSize + hex::kSize / 2;
-    return hexDistance(openingMove, center) <= hexDistance(kOpeningCell, center);
-}
-
 std::string chooseReply(hex::Search& search, hex::TimeManager& timeManager,
                         const hex::Request& request) {
     if (request.turn == 1) {
         timeManager.reset();
-        return hex::formatMove(kOpeningCell);
+        return hex::formatMove(hex::kOpeningCell);
     }
-    if (request.turn == 2 && shouldSwapForOpening(request.board)) {
+    if (request.turn == 2 && hex::shouldSwapOpening(request.board)) {
         timeManager.reset();
         return hex::formatSwap();
     }

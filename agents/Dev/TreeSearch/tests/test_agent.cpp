@@ -15,6 +15,7 @@
 #include "game/Connections.h"
 #include "game/HSearch.h"
 #include "game/Inferior.h"
+#include "game/Opening.h"
 #include "mcts/Search.h"
 #include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
@@ -328,6 +329,35 @@ static void testTimeManager() {
           "time manager: extends search on contested roots and not on stable ones");
 }
 
+static void testOpening() {
+    bool symmetric = true;
+    for (int c = 0; c < kCells; ++c) {
+        Board a, b;
+        a.play(c);
+        b.play(kCells - 1 - c);
+        symmetric &= shouldSwapOpening(a) == shouldSwapOpening(b);
+    }
+    check(symmetric, "opening: swap table is symmetric under 180-degree rotation");
+
+    Board ownOpening;
+    ownOpening.play(kOpeningCell);
+    check(kOpeningCell >= 0 && kOpeningCell < kCells && !shouldSwapOpening(ownOpening),
+          "opening: Red's opening move does not hand Blue a profitable swap");
+
+    Board centre, acuteStar, sideEdge, topEdge, twoStones;
+    centre.play(cell(5, 5));
+    acuteStar.play(cell(1, 9));
+    sideEdge.play(cell(5, 0));
+    topEdge.play(cell(0, 5));
+    twoStones.play(cell(5, 5));
+    twoStones.play(cell(4, 4));
+    check(shouldSwapOpening(centre) && shouldSwapOpening(acuteStar),
+          "opening: swaps strong central and short-diagonal openings");
+    check(!shouldSwapOpening(sideEdge) && !shouldSwapOpening(topEdge) &&
+              !shouldSwapOpening(Board()) && !shouldSwapOpening(twoStones),
+          "opening: declines weak edge moves and non-opening boards");
+}
+
 int main() {
     const std::string empty = [] {
         std::string text;
@@ -399,6 +429,7 @@ int main() {
     }
     testEarlyStop();
     testTimeManager();
+    testOpening();
 
     std::cout << (failures ? "FAILED\n" : "all passed\n");
     return failures ? 1 : 0;

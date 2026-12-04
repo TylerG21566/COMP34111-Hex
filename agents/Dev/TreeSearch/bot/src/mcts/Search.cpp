@@ -23,7 +23,8 @@ void Search::SpinLock::lock() {
 }
 
 SearchResult Search::run(const Board& root) {
-    deadline_ = std::chrono::steady_clock::now() + config_.timeLimit;
+    start_ = std::chrono::steady_clock::now();
+    deadline_ = start_ + config_.timeLimit;
 
     SearchResult result;
     result.bestCell = root.findWinningMove();
@@ -101,6 +102,8 @@ SearchResult Search::run(const Board& root) {
         result.value = 1.0f;
     } else if (best->proof == Proof::Loss) {
         result.value = -1.0f;
+    } else if (best->visits > 0) {
+        result.value = best->valueSum / best->visits;
     } else if (visits > 0) {
         result.value = valueSum / visits;
     }
@@ -167,7 +170,8 @@ void Search::work(const Board& root, NodeList& nodes, std::uint64_t seed) {
     std::array<Colour, kCells> filled;
     while (!stop_.load(std::memory_order_relaxed)) {
         // Claim a simulation first, so that the limit is never passed
-        if (simulations_.fetch_add(1) >= config_.simulations) {
+        const int index = simulations_.fetch_add(1);
+        if (index >= config_.simulations) {
             simulations_.fetch_sub(1);
             stop_ = true;
             break;
@@ -180,13 +184,56 @@ void Search::work(const Board& root, NodeList& nodes, std::uint64_t seed) {
             std::this_thread::yield();
         }
         if (!finished) simulations_.fetch_sub(1);
-        if (std::chrono::steady_clock::now() >= deadline_ || rootDecided()) stop_ = true;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline_ || rootDecided() ||
+            (config_.earlyStop && index >= 2048 && (index & 511) == 0 && leaderUncatchable(now))) {
+            stop_ = true;
+        }
     }
 }
 
 bool Search::rootDecided() {
     std::lock_guard<SpinLock> guard(root_->lock);
     return hasProvenWin(*root_) || openMoves(*root_) <= 1;
+}
+
+bool Search::leaderUncatchable(std::chrono::steady_clock::time_point now) {
+    const int done = simulations_.load(std::memory_order_relaxed);
+    if (done <= 0) return false;
+
+    double remaining = static_cast<double>(std::max(0, config_.simulations - done));
+    const double elapsed = std::chrono::duration<double>(now - start_).count();
+    const double left = std::chrono::duration<double>(deadline_ - now).count();
+    if (left <= 0.0) return true;
+    if (elapsed > 1e-6) {
+        // 25% buffer in case playouts speed up deeper in the tree
+        remaining = std::min(remaining, 1.25 * static_cast<double>(done) * (left / elapsed));
+    }
+
+    std::lock_guard<SpinLock> guard(root_->lock);
+    const Edge* first = nullptr;
+    int secondVisits = 0;
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        const Edge& edge = root_->edges[i];
+        if (edge.proof == Proof::Loss) continue;
+        if (first == nullptr || edge.visits > first->visits) {
+            if (first != nullptr) secondVisits = first->visits;
+            first = &edge;
+        } else if (edge.visits > secondVisits) {
+            secondVisits = edge.visits;
+        }
+    }
+    if (first == nullptr || first->visits == 0) return false;
+
+    const float firstQ = first->valueSum / first->visits;
+    if (firstQ <= -0.6f) return false;  // don't give up early when losing
+    const int minVisits = std::max(32, first->visits / 10);
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        const Edge& edge = root_->edges[i];
+        if (&edge == first || edge.proof == Proof::Loss || edge.visits < minVisits) continue;
+        if (edge.valueSum / edge.visits > firstQ) return false;
+    }
+    return static_cast<double>(first->visits - secondVisits) > remaining;
 }
 
 bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& path, Rng& rng,

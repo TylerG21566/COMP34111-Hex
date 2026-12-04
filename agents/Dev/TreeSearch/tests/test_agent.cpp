@@ -246,6 +246,44 @@ static void testThreads(const std::string& name) {
     }
 }
 
+static void testEarlyStop() {
+    // Saving the bridge at (5,4) dominates, while the game stays far from proven
+    Board board;
+    for (int c : {cell(4, 5), cell(0, 10), cell(6, 4), cell(5, 5)}) board.play(c);
+    const auto evaluator = makeEvaluator("playout");
+
+    SearchConfig full;
+    full.simulations = 8000;
+    full.timeLimit = std::chrono::seconds(20);
+    full.threads = 4;
+    Search fullSearch(*evaluator, full);
+    const SearchResult fullResult = fullSearch.run(board);
+
+    SearchConfig early = full;
+    early.earlyStop = true;
+    Search earlySearch(*evaluator, early);
+    const SearchResult earlyResult = earlySearch.run(board);
+
+    check(!fullResult.proven && fullResult.simulations == 8000,
+          "early stop: disabled by default for fixed-simulation runs");
+    check(earlyResult.simulations >= 2048 && earlyResult.simulations < 8000 &&
+              earlyResult.bestCell == cell(5, 4) && earlyResult.bestCell == fullResult.bestCell,
+          "early stop: stops early once the leading move cannot be caught");
+
+    SearchConfig timed;
+    timed.simulations = 100000000;
+    timed.timeLimit = std::chrono::milliseconds(800);
+    timed.earlyStop = true;
+    timed.threads = 8;
+    Search timedSearch(*evaluator, timed);
+    const auto t0 = std::chrono::steady_clock::now();
+    const SearchResult timedResult = timedSearch.run(board);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    check(elapsedMs < 700 && timedResult.bestCell == cell(5, 4),
+          "early stop: saves wall-clock time under a move timer");
+}
+
 int main() {
     const std::string empty = [] {
         std::string text;
@@ -315,6 +353,7 @@ int main() {
         testSearch(name);
         testThreads(name);
     }
+    testEarlyStop();
 
     std::cout << (failures ? "FAILED\n" : "all passed\n");
     return failures ? 1 : 0;

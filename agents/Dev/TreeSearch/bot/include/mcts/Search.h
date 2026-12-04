@@ -18,6 +18,7 @@ namespace hex {
 struct SearchConfig {
     int simulations = 10000;                    // per move, at most, over all threads
     std::chrono::milliseconds timeLimit{1000};  // per move, at most
+    bool earlyStop = false;
     float cPuct = 1.5f;                         // exploration strength
     int threads = 8;                            // marked games give a bot 8 CPUs
     std::uint64_t seed = 0;
@@ -139,6 +140,7 @@ private:
     // Records the proof on the last move of the path and follows it up the tree
     static void propagateProof(const std::vector<Step>& path, Proof proof);
     bool rootDecided();
+    bool leaderUncatchable(std::chrono::steady_clock::time_point now);
     // These need the node's lock
     Edge* selectEdge(const Node& node) const;
     static int openMoves(const Node& node);
@@ -150,6 +152,7 @@ private:
     Colour rootToMove_ = Colour::Red;
     Node* root_ = nullptr;
     std::vector<NodeList> nodes_;  // the tree: one list per thread
+    std::chrono::steady_clock::time_point start_;
     std::chrono::steady_clock::time_point deadline_;
     std::atomic<int> simulations_{0};
     std::atomic<bool> stop_{false};

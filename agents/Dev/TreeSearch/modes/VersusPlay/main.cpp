@@ -64,11 +64,17 @@ int main(int argc, char** argv) {
     }
     config.simulations = 100'000'000;  // playouts are cheap: only the time limit stops the search
     config.earlyStop = true;
+    evaluator->evaluate(hex::Board());  // warm static tables before turn 1
     hex::Search search(*evaluator, config);
     hex::TimeManager timeManager;
 
     std::string line;
     while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "READY") {
+            std::cout << "READY" << std::endl;
+            continue;
+        }
         try {
             std::cout << chooseReply(search, timeManager, hex::parseRequest(line)) << std::endl;
         } catch (const std::exception& e) {

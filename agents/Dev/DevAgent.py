@@ -1,6 +1,7 @@
 from copy import deepcopy
 from pathlib import Path
 from subprocess import PIPE, Popen
+import sys
 
 from src.AgentBase import AgentBase
 from src.Board import Board
@@ -49,6 +50,10 @@ class DevAgent(AgentBase):
             stdout=PIPE,
             text=True,
         )
+        # wait for init now so startup doesn't eat into turn 1's clock
+        self._send("READY")
+        if self._receive() != "READY":
+            raise RuntimeError("C++ agent failed startup readiness check.")
 
     def __deepcopy__(self, memo):
         """Copies everything except the C++ process, which cannot be copied."""
@@ -65,8 +70,41 @@ class DevAgent(AgentBase):
 
     def make_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
         """Sends the position to the C++ agent and returns the move it chooses."""
-        self._send(self._build_message(turn, board, opp_move))
-        return self._parse_move(self._receive())
+        try:
+            self._send(self._build_message(turn, board, opp_move))
+            move = self._parse_move(self._receive())
+            if self._is_legal_move(turn, board, move):
+                return move
+            print(f"DevAgent: illegal move {move} on turn {turn}, using fallback", file=sys.stderr)
+        except Exception as exc:
+            print(f"DevAgent: C++ agent error on turn {turn} ({exc}), using fallback", file=sys.stderr)
+        return self._fallback_move(board)
+
+    @staticmethod
+    def _is_legal_move(turn: int, board: Board, move: Move) -> bool:
+        if move.is_swap():
+            return turn == 2
+        return (
+            0 <= move.x < board.size
+            and 0 <= move.y < board.size
+            and board.tiles[move.x][move.y].colour is None
+        )
+
+    @staticmethod
+    def _fallback_move(board: Board) -> Move:
+        centre = board.size // 2
+        best: tuple[int, int] | None = None
+        best_dist = board.size * board.size
+        for x in range(board.size):
+            for y in range(board.size):
+                if board.tiles[x][y].colour is None:
+                    dist = abs(x - centre) + abs(y - centre)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best = (x, y)
+        if best is None:
+            return Move(0, 0)
+        return Move(best[0], best[1])
 
     @staticmethod
     def _build_message(turn: int, board: Board, opp_move: Move | None) -> str:

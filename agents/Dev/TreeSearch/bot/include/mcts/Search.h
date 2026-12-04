@@ -18,6 +18,7 @@ namespace hex {
 struct SearchConfig {
     int simulations = 10000;                    // per move, at most, over all threads
     std::chrono::milliseconds timeLimit{1000};  // per move, at most
+    std::chrono::milliseconds maxTimeLimit{0};  // extra cap if root is contested
     bool earlyStop = false;
     float cPuct = 1.5f;                         // exploration strength
     int threads = 8;                            // marked games give a bot 8 CPUs
@@ -66,6 +67,12 @@ public:
     Search(const Evaluator& evaluator, SearchConfig config)
         : evaluator_(evaluator), playouts_(evaluator.playouts()), config_(config),
           rng_(config.seed) {}
+
+    void setTimeLimits(std::chrono::milliseconds timeLimit,
+                       std::chrono::milliseconds maxTimeLimit = std::chrono::milliseconds{0}) {
+        config_.timeLimit = timeLimit;
+        config_.maxTimeLimit = maxTimeLimit;
+    }
 
     // The board must have an empty cell and no winner.
     SearchResult run(const Board& root);
@@ -140,8 +147,11 @@ private:
     // Records the proof on the last move of the path and follows it up the tree
     static void propagateProof(const std::vector<Step>& path, Proof proof);
     bool rootDecided();
+    std::chrono::steady_clock::time_point currentDeadline() const;
+    bool pastDeadline(std::chrono::steady_clock::time_point now);
     bool leaderUncatchable(std::chrono::steady_clock::time_point now);
     // These need the node's lock
+    bool rootUnstableLocked() const;
     Edge* selectEdge(const Node& node) const;
     static int openMoves(const Node& node);
     static bool hasProvenWin(const Node& node);
@@ -153,7 +163,9 @@ private:
     Node* root_ = nullptr;
     std::vector<NodeList> nodes_;  // the tree: one list per thread
     std::chrono::steady_clock::time_point start_;
-    std::chrono::steady_clock::time_point deadline_;
+    std::chrono::steady_clock::time_point maxDeadline_;
+    std::atomic<std::int64_t> deadlineNs_{0};
+    std::atomic<bool> extended_{false};
     std::atomic<int> simulations_{0};
     std::atomic<bool> stop_{false};
 

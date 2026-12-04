@@ -16,6 +16,7 @@
 #include "game/HSearch.h"
 #include "game/Inferior.h"
 #include "mcts/Search.h"
+#include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
 
 using namespace hex;
@@ -284,6 +285,49 @@ static void testEarlyStop() {
           "early stop: saves wall-clock time under a move timer");
 }
 
+static void testTimeManager() {
+    TimeManager manager;
+    const MoveBudget opening = manager.allocate(3);
+    const MoveBudget midgame = manager.allocate(20);
+    check(midgame.timeLimit > opening.timeLimit && midgame.maxTimeLimit > midgame.timeLimit,
+          "time manager: allocates more time in the middle game than the opening");
+
+    manager.record(std::chrono::seconds(280));
+    const MoveBudget lowClock = manager.allocate(24);
+    check(lowClock.maxTimeLimit <= std::chrono::milliseconds(1250),
+          "time manager: clamps move budget when the match clock is low");
+
+    const MoveBudget restarted = manager.allocate(3);
+    check(restarted.timeLimit == opening.timeLimit,
+          "time manager: resets budgets when a new game starts");
+
+    const auto evaluator = makeEvaluator("playout");
+    SearchConfig config;
+    config.simulations = 100000000;
+    config.timeLimit = std::chrono::milliseconds(150);
+    config.maxTimeLimit = std::chrono::milliseconds(500);
+    config.earlyStop = false;
+    config.threads = 4;
+    Search search(*evaluator, config);
+
+    Board stable;
+    for (int c : {cell(4, 5), cell(0, 10), cell(6, 4), cell(5, 5)}) stable.play(c);
+    const auto t0 = std::chrono::steady_clock::now();
+    search.run(stable);
+    const auto stableMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+
+    Board contested;
+    for (int c : {cell(3, 5), cell(0, 0), cell(5, 5), cell(10, 10), cell(7, 5)}) contested.play(c);
+    const auto t1 = std::chrono::steady_clock::now();
+    search.run(contested);
+    const auto contestedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
+
+    check(stableMs < 350 && contestedMs >= 450,
+          "time manager: extends search on contested roots and not on stable ones");
+}
+
 int main() {
     const std::string empty = [] {
         std::string text;
@@ -354,6 +398,7 @@ int main() {
         testThreads(name);
     }
     testEarlyStop();
+    testTimeManager();
 
     std::cout << (failures ? "FAILED\n" : "all passed\n");
     return failures ? 1 : 0;

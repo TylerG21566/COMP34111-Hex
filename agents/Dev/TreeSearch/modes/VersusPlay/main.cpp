@@ -3,6 +3,7 @@
 // The colour is not used: the board in each message gives the side to move,
 // which stays correct when either player swaps.
 
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -10,6 +11,7 @@
 
 #include "evaluation/PlayoutEvaluator.h"
 #include "mcts/Search.h"
+#include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
 
 namespace {
@@ -43,13 +45,25 @@ bool shouldSwapForOpening(const hex::Board& board) {
     return hexDistance(openingMove, center) <= hexDistance(kOpeningCell, center);
 }
 
-std::string chooseReply(hex::Search& search, const hex::Request& request) {
-    if (request.turn == 1) return hex::formatMove(kOpeningCell);
+std::string chooseReply(hex::Search& search, hex::TimeManager& timeManager,
+                        const hex::Request& request) {
+    if (request.turn == 1) {
+        timeManager.reset();
+        return hex::formatMove(kOpeningCell);
+    }
     if (request.turn == 2 && shouldSwapForOpening(request.board)) {
+        timeManager.reset();
         return hex::formatSwap();
     }
 
+    const hex::MoveBudget budget = timeManager.allocate(request.turn);
+    search.setTimeLimits(budget.timeLimit, budget.maxTimeLimit);
+    const auto start = std::chrono::steady_clock::now();
     const hex::SearchResult result = search.run(request.board);
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    timeManager.record(elapsed);
+
     std::cerr << "turn " << request.turn << ": value " << result.value << ", "
               << result.simulations << " simulations\n";
 
@@ -77,12 +91,14 @@ int main(int argc, char** argv) {
         return 1;
     }
     config.simulations = 100'000'000;  // playouts are cheap: only the time limit stops the search
+    config.earlyStop = true;
     hex::Search search(*evaluator, config);
+    hex::TimeManager timeManager;
 
     std::string line;
     while (std::getline(std::cin, line)) {
         try {
-            std::cout << chooseReply(search, hex::parseRequest(line)) << std::endl;
+            std::cout << chooseReply(search, timeManager, hex::parseRequest(line)) << std::endl;
         } catch (const std::exception& e) {
             std::cerr << "cpp_agent: " << e.what() << " in: " << line << "\n";
             return 1;

@@ -72,7 +72,9 @@ SearchResult Search::run(const Board& root) {
             best = &edge;
         }
     }
+    result.targetVisits = result.visits;
     if (best == nullptr) return result;
+    if (config_.forcedVisits > 0.0f && best->proof == Proof::None) pruneForcedVisits(result, *best);
 
     result.bestCell = best->cell;
     if (best->proof == Proof::Win) {
@@ -148,7 +150,8 @@ bool Search::simulate(const Board& root, NodeList& nodes, std::vector<Step>& pat
         Proof proof;
         {
             std::lock_guard<SpinLock> guard(node->lock);
-            edge = selectEdge(*node);
+            edge = node == root_ ? forcedEdge() : nullptr;
+            if (edge == nullptr) edge = selectEdge(*node);
             if (edge == nullptr) {
                 // Every move here loses, which another thread has just found.
                 // So the move into this node wins.
@@ -283,6 +286,59 @@ Search::Edge* Search::selectEdge(const Node& node) const {
         }
     }
     return best;
+}
+
+Search::Edge* Search::forcedEdge() const {
+    if (config_.forcedVisits <= 0.0f) return nullptr;
+    int total = 0;
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        const Edge& edge = root_->edges[i];
+        if (edge.proof != Proof::Loss) total += edge.visits + edge.virtualLosses;
+    }
+    // The move furthest below its forced visits
+    Edge* chosen = nullptr;
+    float mostMissing = 0.0f;
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        Edge& edge = root_->edges[i];
+        if (edge.proof == Proof::Loss) continue;
+        const float forced = std::sqrt(config_.forcedVisits * edge.prior * static_cast<float>(total));
+        const float missing = forced - static_cast<float>(edge.visits + edge.virtualLosses);
+        if (missing > mostMissing) {
+            mostMissing = missing;
+            chosen = &edge;
+        }
+    }
+    return chosen;
+}
+
+// KataGo's policy target pruning. Each move other than the best gives back as
+// many of its forced visits as it can while the PUCT rule would still not have
+// chosen it over the best move; a move left with 1 visit or none is dropped.
+// So the policy learns from the visits the search wanted, not the forced ones.
+void Search::pruneForcedVisits(SearchResult& result, const Edge& best) const {
+    if (best.visits == 0) return;
+    int total = 0;
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        const Edge& edge = root_->edges[i];
+        if (edge.proof != Proof::Loss) total += edge.visits;
+    }
+    const float explore = config_.cPuct * std::sqrt(static_cast<float>(total + 1));
+    const float bestScore = best.valueSum / static_cast<float>(best.visits) +
+                            explore * best.prior / static_cast<float>(1 + best.visits);
+    for (int i = 0; i < root_->edgeCount; ++i) {
+        const Edge& edge = root_->edges[i];
+        if (&edge == &best || edge.proof == Proof::Loss || edge.visits == 0) continue;
+        const float q = edge.valueSum / static_cast<float>(edge.visits);
+        if (q >= bestScore) continue;  // would be chosen even with no visits: keep them all
+        const int forced =
+            static_cast<int>(std::sqrt(config_.forcedVisits * edge.prior * static_cast<float>(total)));
+        // PUCT: q + explore * prior / (1 + n) stays below bestScore for n at least this
+        const float needed = explore * edge.prior / (bestScore - q) - 1.0f;
+        const int fewest = static_cast<int>(std::ceil(std::min(needed, static_cast<float>(edge.visits))));
+        int keep = std::clamp(std::max(fewest, edge.visits - forced), 0, edge.visits);
+        if (keep <= 1) keep = 0;
+        result.targetVisits[edge.cell] = keep;
+    }
 }
 
 void Search::addRootNoise() {

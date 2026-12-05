@@ -37,7 +37,12 @@ def main():
     parser.add_argument("--generations", type=int, default=10)
     parser.add_argument("--games", type=int, default=200, help="self-play games per generation")
     parser.add_argument("--first-games", type=int, default=20000, help="games in generation 0")
-    parser.add_argument("--simulations", type=int, default=200, help="per move")
+    parser.add_argument("--simulations", type=int, default=400, help="per move, in a full search")
+    parser.add_argument("--fast-simulations", type=int, default=80, help="per move, in a fast search")
+    parser.add_argument("--full-fraction", type=float, default=0.25,
+                        help="share of self-play moves with a full search (1: all)")
+    parser.add_argument("--match-simulations", type=int, default=200,
+                        help="per move, in the match against the best")
     parser.add_argument("--window", type=int, default=20000, help="train on the last WINDOW games")
     parser.add_argument("--match-games", type=int, default=60)
     parser.add_argument("--threshold", type=float, default=0.55, help="score needed to be promoted")
@@ -59,10 +64,12 @@ def main():
         data.unlink(missing_ok=True)  # a generation that was stopped halfway is played again
         if gen == 0:
             games = args.first_games
-            run(output, DEV / "selfplay", "uniform", data, games, UNIFORM_SIMULATIONS, args.parallel, 1)
+            # Every move a full search: without a network, the policy targets are all it learns from
+            run(output, DEV / "selfplay", "uniform", data, games, UNIFORM_SIMULATIONS, args.parallel, 1, 1)
         else:
             games = args.games
-            run(output, DEV / "selfplay", best, data, games, args.simulations, args.parallel, gen + 1)
+            run(output, DEV / "selfplay", best, data, games, args.simulations, args.parallel, gen + 1,
+                args.full_fraction, args.fast_simulations)
 
         # The newest files that hold the window, and enough steps to see each new game about twice
         counts = [int(r["games"]) for r in rows] + [games]
@@ -80,7 +87,7 @@ def main():
 
         if best.exists():
             wins, played = map(int, run(output, DEV / "arena", net.with_suffix(".bin"), best,
-                                        args.match_games, args.simulations, args.parallel,
+                                        args.match_games, args.match_simulations, args.parallel,
                                         gen).split()[-2:])
         else:
             wins, played = 0, 0  # the first network has nothing to beat

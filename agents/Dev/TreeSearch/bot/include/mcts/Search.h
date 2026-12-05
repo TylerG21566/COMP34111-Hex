@@ -21,6 +21,10 @@ struct SearchConfig {
     // Self-play vars - Noise mixed into the root priors so gamesvary
     float noiseFraction = 0.0f;
     float noiseAlpha = 0.08f;
+    // Self-play: forced visits at the root (KataGo). A root move with prior P
+    // gets at least sqrt(forcedVisits * P * root visits) visits, so moves the
+    // noise favours are really tried. 0 turns it off; KataGo uses 2.
+    float forcedVisits = 0.0f;
     std::uint64_t seed = 0;
 };
 
@@ -31,6 +35,10 @@ struct SearchResult {
     // Visits of each root move, by board cell
     // Proven losing moves are left at 0
     std::array<int, kCells> visits{};
+    // The visits to train the policy on: `visits` with the forced visits taken
+    // back out (KataGo's policy target pruning). The same as `visits` when
+    // forcedVisits is 0.
+    std::array<int, kCells> targetVisits{};
     bool proven = false;
 };
 
@@ -50,6 +58,9 @@ public:
 
     // The board must have an empty cell and no winner.
     SearchResult run(const Board& root);
+
+    // Changes apply from the next run(): self-play varies them move by move
+    SearchConfig& config() { return config_; }
 
 private:
     // Whether the player who makes a move is certain to win or lose after it
@@ -106,6 +117,10 @@ private:
     bool rootDecided();
     // These need the node's lock
     Edge* selectEdge(const Node& node) const;
+    // A root move that is short of its forced visits, or null (needs the root's lock)
+    Edge* forcedEdge() const;
+    // Fills result.targetVisits from the root's visits (after the search)
+    void pruneForcedVisits(SearchResult& result, const Edge& best) const;
     static int openMoves(const Node& node);
     static bool hasProvenWin(const Node& node);
 

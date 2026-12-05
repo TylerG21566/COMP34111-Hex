@@ -15,7 +15,9 @@
 #include "game/Connections.h"
 #include "game/HSearch.h"
 #include "game/Inferior.h"
+#include "game/Opening.h"
 #include "mcts/Search.h"
+#include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
 
 using namespace hex;
@@ -246,6 +248,116 @@ static void testThreads(const std::string& name) {
     }
 }
 
+static void testEarlyStop() {
+    // Saving the bridge at (5,4) dominates, while the game stays far from proven
+    Board board;
+    for (int c : {cell(4, 5), cell(0, 10), cell(6, 4), cell(5, 5)}) board.play(c);
+    const auto evaluator = makeEvaluator("playout");
+
+    SearchConfig full;
+    full.simulations = 8000;
+    full.timeLimit = std::chrono::seconds(20);
+    full.threads = 4;
+    Search fullSearch(*evaluator, full);
+    const SearchResult fullResult = fullSearch.run(board);
+
+    SearchConfig early = full;
+    early.earlyStop = true;
+    Search earlySearch(*evaluator, early);
+    const SearchResult earlyResult = earlySearch.run(board);
+
+    check(!fullResult.proven && fullResult.simulations == 8000,
+          "early stop: disabled by default for fixed-simulation runs");
+    check(earlyResult.simulations >= 2048 && earlyResult.simulations < 8000 &&
+              earlyResult.bestCell == cell(5, 4) && earlyResult.bestCell == fullResult.bestCell,
+          "early stop: stops early once the leading move cannot be caught");
+
+    SearchConfig timed;
+    timed.simulations = 100000000;
+    timed.timeLimit = std::chrono::milliseconds(800);
+    timed.earlyStop = true;
+    timed.threads = 8;
+    Search timedSearch(*evaluator, timed);
+    const auto t0 = std::chrono::steady_clock::now();
+    const SearchResult timedResult = timedSearch.run(board);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    check(elapsedMs < 700 && timedResult.bestCell == cell(5, 4),
+          "early stop: saves wall-clock time under a move timer");
+}
+
+static void testTimeManager() {
+    TimeManager manager;
+    const MoveBudget opening = manager.allocate(3);
+    const MoveBudget midgame = manager.allocate(20);
+    check(midgame.timeLimit > opening.timeLimit && midgame.maxTimeLimit > midgame.timeLimit,
+          "time manager: allocates more time in the middle game than the opening");
+
+    manager.record(std::chrono::seconds(280));
+    const MoveBudget lowClock = manager.allocate(24);
+    check(lowClock.maxTimeLimit <= std::chrono::milliseconds(1250),
+          "time manager: clamps move budget when the match clock is low");
+
+    const MoveBudget restarted = manager.allocate(3);
+    check(restarted.timeLimit == opening.timeLimit,
+          "time manager: resets budgets when a new game starts");
+
+    const auto evaluator = makeEvaluator("playout");
+    SearchConfig config;
+    config.simulations = 100000000;
+    config.timeLimit = std::chrono::milliseconds(150);
+    config.maxTimeLimit = std::chrono::milliseconds(500);
+    config.earlyStop = false;
+    config.threads = 4;
+    Search search(*evaluator, config);
+
+    Board stable;
+    for (int c : {cell(4, 5), cell(0, 10), cell(6, 4), cell(5, 5)}) stable.play(c);
+    const auto t0 = std::chrono::steady_clock::now();
+    search.run(stable);
+    const auto stableMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+
+    Board contested;
+    for (int c : {cell(3, 5), cell(0, 0), cell(5, 5), cell(10, 10), cell(7, 5)}) contested.play(c);
+    const auto t1 = std::chrono::steady_clock::now();
+    search.run(contested);
+    const auto contestedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
+
+    check(stableMs < 350 && contestedMs >= 450,
+          "time manager: extends search on contested roots and not on stable ones");
+}
+
+static void testOpening() {
+    bool symmetric = true;
+    for (int c = 0; c < kCells; ++c) {
+        Board a, b;
+        a.play(c);
+        b.play(kCells - 1 - c);
+        symmetric &= shouldSwapOpening(a) == shouldSwapOpening(b);
+    }
+    check(symmetric, "opening: swap table is symmetric under 180-degree rotation");
+
+    Board ownOpening;
+    ownOpening.play(kOpeningCell);
+    check(kOpeningCell >= 0 && kOpeningCell < kCells && !shouldSwapOpening(ownOpening),
+          "opening: Red's opening move does not hand Blue a profitable swap");
+
+    Board centre, acuteStar, sideEdge, topEdge, twoStones;
+    centre.play(cell(5, 5));
+    acuteStar.play(cell(1, 9));
+    sideEdge.play(cell(5, 0));
+    topEdge.play(cell(0, 5));
+    twoStones.play(cell(5, 5));
+    twoStones.play(cell(4, 4));
+    check(shouldSwapOpening(centre) && shouldSwapOpening(acuteStar),
+          "opening: swaps strong central and short-diagonal openings");
+    check(!shouldSwapOpening(sideEdge) && !shouldSwapOpening(topEdge) &&
+              !shouldSwapOpening(Board()) && !shouldSwapOpening(twoStones),
+          "opening: declines weak edge moves and non-opening boards");
+}
+
 int main() {
     const std::string empty = [] {
         std::string text;
@@ -315,6 +427,9 @@ int main() {
         testSearch(name);
         testThreads(name);
     }
+    testEarlyStop();
+    testTimeManager();
+    testOpening();
 
     std::cout << (failures ? "FAILED\n" : "all passed\n");
     return failures ? 1 : 0;

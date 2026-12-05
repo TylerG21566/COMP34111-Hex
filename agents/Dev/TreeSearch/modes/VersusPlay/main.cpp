@@ -3,53 +3,39 @@
 // The colour is not used: the board in each message gives the side to move,
 // which stays correct when either player swaps.
 
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <string>
 
 #include "evaluation/PlayoutEvaluator.h"
+#include "game/Opening.h"
 #include "mcts/Search.h"
+#include "mcts/TimeManager.h"
 #include "protocol/Protocol.h"
 
 namespace {
 
-// Red's first move. A fixed move off the centre, so that it is not an obvious
-// swap.
-// If Blue (2nd move), use distance from center as heuristic for determing if swap or not
-// Should swap if distance is <= distance between C2 and center
-constexpr int kOpeningCell = 1 * hex::kSize + 2;
-
-constexpr int absolute(int value) { return value < 0 ? -value : value; }
-
-constexpr int hexDistance(int first, int second) {
-    const int dx = first / hex::kSize - second / hex::kSize;
-    const int dy = first % hex::kSize - second % hex::kSize;
-    const int dz = dx + dy;
-    const int ax = absolute(dx), ay = absolute(dy), az = absolute(dz);
-    return ax > ay ? (ax > az ? ax : az) : (ay > az ? ay : az);
-}
-
-bool shouldSwapForOpening(const hex::Board& board) {
-    int openingMove = -1;
-    for (int cell = 0; cell < hex::kCells; ++cell) {
-        if (board.isEmpty(cell)) continue;
-        if (openingMove >= 0) return false;
-        openingMove = cell;
+std::string chooseReply(hex::Search& search, hex::TimeManager& timeManager,
+                        const hex::Request& request) {
+    if (request.turn == 1) {
+        timeManager.reset();
+        return hex::formatMove(hex::kOpeningCell);
     }
-    if (openingMove < 0) return false;
-
-    constexpr int center = (hex::kSize / 2) * hex::kSize + hex::kSize / 2;
-    return hexDistance(openingMove, center) <= hexDistance(kOpeningCell, center);
-}
-
-std::string chooseReply(hex::Search& search, const hex::Request& request) {
-    if (request.turn == 1) return hex::formatMove(kOpeningCell);
-    if (request.turn == 2 && shouldSwapForOpening(request.board)) {
+    if (request.turn == 2 && hex::shouldSwapOpening(request.board)) {
+        timeManager.reset();
         return hex::formatSwap();
     }
 
+    const hex::MoveBudget budget = timeManager.allocate(request.turn);
+    search.setTimeLimits(budget.timeLimit, budget.maxTimeLimit);
+    const auto start = std::chrono::steady_clock::now();
     const hex::SearchResult result = search.run(request.board);
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    timeManager.record(elapsed);
+
     std::cerr << "turn " << request.turn << ": value " << result.value << ", "
               << result.simulations << " simulations\n";
 
@@ -77,12 +63,20 @@ int main(int argc, char** argv) {
         return 1;
     }
     config.simulations = 100'000'000;  // playouts are cheap: only the time limit stops the search
+    config.earlyStop = true;
+    evaluator->evaluate(hex::Board());  // warm static tables before turn 1
     hex::Search search(*evaluator, config);
+    hex::TimeManager timeManager;
 
     std::string line;
     while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "READY") {
+            std::cout << "READY" << std::endl;
+            continue;
+        }
         try {
-            std::cout << chooseReply(search, hex::parseRequest(line)) << std::endl;
+            std::cout << chooseReply(search, timeManager, hex::parseRequest(line)) << std::endl;
         } catch (const std::exception& e) {
             std::cerr << "cpp_agent: " << e.what() << " in: " << line << "\n";
             return 1;

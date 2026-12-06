@@ -69,7 +69,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const hex::SearchConfig config;
+    // No simulation cap: the time limit (SearchConfig::timeLimit) stops the
+    // search, so the bot uses its whole second. A cap of 10,000 stopped it
+    // after about 0.35 s.
+    const hex::SearchConfig config = [] {
+        hex::SearchConfig c;
+        c.simulations = 100'000'000;
+        return c;
+    }();
     std::unique_ptr<hex::Evaluator> evaluator;
     try {
         evaluator = hex::loadEvaluator(argv[3], config.threads);

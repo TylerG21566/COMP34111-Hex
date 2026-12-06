@@ -14,21 +14,23 @@
 
 namespace {
 
-// Red's first move. A fixed move off the centre, so that it is not an obvious
-// swap.
-// If Blue (2nd move), use distance from center as heuristic for determing if swap or not
-// Should swap if distance is <= distance between C2 and center
-constexpr int kOpeningCell = 1 * hex::kSize + 2;
+constexpr int cellAt(int x, int y) { return x * hex::kSize + y; }
 
-constexpr int absolute(int value) { return value < 0 ? -value : value; }
-
-constexpr int hexDistance(int first, int second) {
-    const int dx = first / hex::kSize - second / hex::kSize;
-    const int dy = first % hex::kSize - second % hex::kSize;
-    const int dz = dx + dy;
-    const int ax = absolute(dx), ay = absolute(dy), az = absolute(dz);
-    return ax > ay ? (ax > az ? ax : az) : (ay > az ? ay : az);
+// With the swap rule, the first move should be as strong as possible while
+// still not worth swapping. Which first moves are worth swapping comes from
+// Benzene's table (share/swap-moves.txt, by Ryan Hayward; its "a9" is our
+// row 8, column 0). On 11x11 it swaps every first move except these: Red's
+// own edge rows (but not the acute corners), f2, k3 and a9.
+bool notWorthSwapping(int cell) {
+    const int x = cell / hex::kSize, y = cell % hex::kSize;
+    if (x == 0) return y <= 9;    // row 1: a1 to j1 (k1, the acute corner, is swapped)
+    if (x == 10) return y >= 1;   // row 11: b11 to k11 (a11 is swapped)
+    return cell == cellAt(1, 5) || cell == cellAt(2, 10) || cell == cellAt(8, 0);  // f2, k3, a9
 }
+
+// Red's first move: a9, the strongest of the moves not worth swapping (MoHex
+// rates it 0.51 for Blue). k3 is the same move turned 180 degrees.
+constexpr int kOpeningCell = cellAt(8, 0);
 
 bool shouldSwapForOpening(const hex::Board& board) {
     int openingMove = -1;
@@ -37,10 +39,7 @@ bool shouldSwapForOpening(const hex::Board& board) {
         if (openingMove >= 0) return false;
         openingMove = cell;
     }
-    if (openingMove < 0) return false;
-
-    constexpr int center = (hex::kSize / 2) * hex::kSize + hex::kSize / 2;
-    return hexDistance(openingMove, center) <= hexDistance(kOpeningCell, center);
+    return openingMove >= 0 && !notWorthSwapping(openingMove);
 }
 
 std::string chooseReply(hex::Search& search, const hex::Request& request) {
